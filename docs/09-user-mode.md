@@ -185,3 +185,20 @@ HTTP 502 from the adapter.
 Question: why is a socket a file and not its own kind of handle? The
 shell, pipes, `fork` and `exec` all work on descriptors already. Making
 the connection one means none of them had to change.
+
+## A 3D maze from ring 3
+
+`maze` is the biggest user program that draws. It keeps a 400 by 300
+pixel buffer in its own memory, casts one ray per column through a grid
+of cells (the DDA walk Wolfenstein 3D used), and hands the frame to the
+kernel with `win_draw`, which copies it into the window's canvas. The
+maze is carved by a depth-first search from a seed taken from the clock.
+
+There is no maths library in `no_std`, so there is no `sin` or `cos`.
+The player only ever turns by a fixed 7.5 degrees, which needs just the
+two constants cos 7.5 and sin 7.5 to rotate the direction and the camera
+plane. Distances are measured to the camera plane rather than the eye,
+which is what keeps straight walls from bowing out at the edges.
+
+Walls are drawn in four flat shades by distance instead of a smooth fade,
+to fit the rest of the desktop.
