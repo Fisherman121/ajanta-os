@@ -57,10 +57,14 @@ isr_common:
 
 ; void switch_context(u32 *save_esp, u32 next_esp)
 ;
-; Saves the callee-saved registers and EFLAGS of the current task on its own
-; stack, stores the stack pointer, then loads the next task's stack and
-; returns into it. A new task's stack is prepared by the scheduler so that
-; this `ret` lands in task_start.
+; Saves the callee-saved registers, EFLAGS and the x87 FPU state of the
+; current task on its own stack, stores the stack pointer, then loads the
+; next task's stack and returns into it. A new task's stack is prepared by
+; the scheduler so that this `ret` lands in task_start.
+;
+; The kernel never uses floating point, but user programs do, and a
+; switch can happen in the middle of their arithmetic. fnsave writes the
+; 108-byte FPU image and resets the FPU; frstor loads the next one.
 global switch_context
 switch_context:
     mov eax, [esp + 4]
@@ -70,8 +74,12 @@ switch_context:
     push esi
     push edi
     pushfd
+    sub esp, 108
+    fnsave [esp]
     mov [eax], esp
     mov esp, edx
+    frstor [esp]
+    add esp, 108
     popfd
     pop edi
     pop esi

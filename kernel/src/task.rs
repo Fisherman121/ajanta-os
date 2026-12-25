@@ -10,6 +10,9 @@ use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use crate::mm::paging::AddressSpace;
 
 /// Output of a user program, read by the terminal that started it.
+/// Size of the x87 state that switch_context saves, in 32-bit words.
+const FPU_WORDS: usize = 27;
+
 pub struct Pipe {
     /// What the program wrote.
     pub text: String,
@@ -120,10 +123,15 @@ pub fn spawn_with_pipe(name: &str, pipe: Option<PipeRef>, f: impl FnOnce() + Sen
     drop(s);
     paging::map_fresh(base + PAGE, SLOT - PAGE); // base itself is the guard page
 
-    // Build the stack switch_context expects to pop: eflags, edi, esi, ebx,
-    // ebp, then the return address, which lands in task_start(entry).
+    // Build the stack switch_context expects to pop: an FPU image, eflags,
+    // edi, esi, ebx, ebp, then the return address, which lands in
+    // task_start(entry). The FPU image is the state after fninit: control
+    // word 0x37F (all exceptions masked) and every register empty.
     let top = (base + SLOT) as *mut u32;
-    let init: [u32; 8] = [0x2, 0, 0, 0, 0, task_start as usize as u32, 0, entry as u32];
+    let mut init = [0u32; FPU_WORDS + 8];
+    init[0] = 0x37F;
+    init[2] = 0xFFFF;
+    init[FPU_WORDS..].copy_from_slice(&[0x2, 0, 0, 0, 0, task_start as usize as u32, 0, entry as u32]);
     let esp = unsafe {
         let sp = top.sub(init.len());
         for (i, v) in init.iter().enumerate() {
