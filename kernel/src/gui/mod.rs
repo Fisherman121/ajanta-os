@@ -5,6 +5,7 @@ pub mod canvas;
 pub mod compositor;
 pub mod desktop;
 pub mod icons;
+pub mod ui;
 pub mod wm;
 
 // The palette. Every colour on screen is one of these.

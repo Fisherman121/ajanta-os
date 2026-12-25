@@ -1,0 +1,190 @@
+//! Text editor. Ctrl+S saves to the AjFS disk.
+use crate::fs;
+use crate::gui::canvas::{CH, CW};
+use crate::gui::ui::{self, Button, BAR};
+use crate::gui::wm::{Event, Win};
+use crate::gui::*;
+use crate::keyboard::Key;
+use alloc::{format, string::{String, ToString}, vec, vec::Vec};
+
+const GUTTER: i32 = 40;
+
+pub fn open(path: Option<String>) {
+    crate::task::spawn("editor", move || run(path));
+}
+
+struct Doc {
+    lines: Vec<String>,
+    row: usize,
+    col: usize,
+    top: usize,
+    left: usize,
+    modified: bool,
+    path: Option<String>,
+    note: String,
+}
+
+impl Doc {
+    fn line(&mut self) -> &mut String {
+        &mut self.lines[self.row]
+    }
+
+    fn clamp_col(&mut self) {
+        self.col = self.col.min(self.lines[self.row].len());
+    }
+
+    fn key(&mut self, k: crate::keyboard::KeyEvent) {
+        match k.key {
+            Key::Char(c) if !k.ctrl => {
+                let col = self.col;
+                self.line().insert(col, c as char);
+                self.col += 1;
+                self.modified = true;
+            }
+            Key::Tab => {
+                let col = self.col;
+                self.line().insert_str(col, "    ");
+                self.col += 4;
+                self.modified = true;
+            }
+            Key::Enter => {
+                let col = self.col;
+                let rest = self.line().split_off(col);
+                self.lines.insert(self.row + 1, rest);
+                self.row += 1;
+                self.col = 0;
+                self.modified = true;
+            }
+            Key::Backspace => {
+                if self.col > 0 {
+                    self.col -= 1;
+                    let col = self.col;
+                    self.line().remove(col);
+                    self.modified = true;
+                } else if self.row > 0 {
+                    let cur = self.lines.remove(self.row);
+                    self.row -= 1;
+                    self.col = self.lines[self.row].len();
+                    self.line().push_str(&cur);
+                    self.modified = true;
+                }
+            }
+            Key::Delete => {
+                if self.col < self.lines[self.row].len() {
+                    let col = self.col;
+                    self.line().remove(col);
+                    self.modified = true;
+                } else if self.row + 1 < self.lines.len() {
+                    let next = self.lines.remove(self.row + 1);
+                    self.line().push_str(&next);
+                    self.modified = true;
+                }
+            }
+            Key::Left => {
+                if self.col > 0 { self.col -= 1 } else if self.row > 0 { self.row -= 1; self.col = self.lines[self.row].len() }
+            }
+            Key::Right => {
+                if self.col < self.lines[self.row].len() { self.col += 1 }
+                else if self.row + 1 < self.lines.len() { self.row += 1; self.col = 0 }
+            }
+            Key::Up => { self.row = self.row.saturating_sub(1); self.clamp_col() }
+            Key::Down => { self.row = (self.row + 1).min(self.lines.len() - 1); self.clamp_col() }
+            Key::PageUp => { self.row = self.row.saturating_sub(20); self.clamp_col() }
+            Key::PageDown => { self.row = (self.row + 20).min(self.lines.len() - 1); self.clamp_col() }
+            Key::Home => self.col = 0,
+            Key::End => self.col = self.lines[self.row].len(),
+            _ => {}
+        }
+    }
+
+    fn save(&mut self) {
+        let path = self.path.clone().unwrap_or_else(|| {
+            (1..).map(|i| format!("/home/guest/untitled-{}.txt", i)).find(|p| !fs::exists(p)).unwrap()
+        });
+        let text = self.lines.join("\n");
+        match fs::write(&path, text.as_bytes()) {
+            Ok(()) => {
+                self.modified = false;
+                self.note = format!("Saved {} bytes to {}", text.len(), path);
+                self.path = Some(path);
+            }
+            Err(e) => self.note = format!("Could not save: {}", e),
+        }
+    }
+
+    fn title(&self) -> String {
+        let name = self.path.as_deref().map(|p| fs::path::split(p).1).unwrap_or("untitled");
+        format!("{}{} - Editor", name, if self.modified { " *" } else { "" })
+    }
+}
+
+pub fn run(path: Option<String>) {
+    let win = Win::new("Editor", 600, 420);
+    let (w, h) = win.size();
+    let text = path.as_deref().map(|p| fs::read_to_string(p).unwrap_or_default()).unwrap_or_default();
+    let mut d = Doc {
+        lines: text.split('\n').map(|s| s.replace('\t', "    ")).collect(),
+        row: 0, col: 0, top: 0, left: 0, modified: false, path,
+        note: "Ctrl+S saves".to_string(),
+    };
+    if d.lines.is_empty() {
+        d.lines = vec![String::new()];
+    }
+    let [save] = Button::row(8, 4, ["Save"]);
+    let rows = ((h - BAR - 20 - 8) / CH) as usize;
+    let cols = ((w - GUTTER - 12) / CW) as usize;
+    let mut closing = false;
+    loop {
+        if d.row < d.top { d.top = d.row }
+        if d.row >= d.top + rows { d.top = d.row + 1 - rows }
+        if d.col < d.left { d.left = d.col }
+        if d.col >= d.left + cols { d.left = d.col + 1 - cols }
+        win.set_title(&d.title());
+        win.draw(|c| {
+            c.clear(WHITE);
+            ui::toolbar(c);
+            save.draw(c, d.modified || d.path.is_none());
+            let name = d.path.clone().unwrap_or_else(|| "not saved yet".into());
+            c.text(save.x + save.w + 12, 7, &name, GRAY);
+            c.fill(0, BAR, GUTTER - 6, h - BAR - 20, PAPER);
+            for i in 0..rows {
+                let n = d.top + i;
+                if n >= d.lines.len() { break }
+                let y = BAR + 4 + i as i32 * CH;
+                let num = format!("{:>3}", n + 1);
+                c.text(4, y, &num, if n == d.row { INK } else { GRAY });
+                let line = &d.lines[n];
+                let vis: String = line.chars().skip(d.left).take(cols).collect();
+                c.text(GUTTER, y, &vis, INK);
+                if n == d.row {
+                    let x = GUTTER + (d.col - d.left) as i32 * CW;
+                    c.fill(x, y + 1, 2, CH - 2, ACCENT);
+                }
+            }
+            ui::status(c, &format!("Ln {}, Col {}    {}", d.row + 1, d.col + 1, d.note));
+        });
+        let Some(ev) = win.wait(1000) else { continue };
+        match ev {
+            Event::Close => {
+                if !d.modified || closing { return }
+                closing = true;
+                d.note = "Unsaved changes. Close again to discard them.".into();
+            }
+            Event::Key(k) if k.ctrl && k.key == Key::Char(b's') => d.save(),
+            Event::Key(k) => { d.key(k); closing = false; }
+            Event::Down { x, y, .. } => {
+                if save.hit(x, y) {
+                    d.save();
+                } else if y > BAR && y < h - 20 {
+                    d.row = (d.top + ((y - BAR - 4) / CH).max(0) as usize).min(d.lines.len() - 1);
+                    d.col = (d.left + ((x - GUTTER + CW / 2) / CW).max(0) as usize).min(d.lines[d.row].len());
+                }
+            }
+            Event::Wheel(n) => {
+                d.row = (d.row as i32 + n * 3).clamp(0, d.lines.len() as i32 - 1) as usize;
+                d.clamp_col();
+            }
+            _ => {}
+        }
+    }
+}

@@ -1,5 +1,7 @@
 //! Desktop apps. Each runs as its own task with its own window.
 pub mod about;
+pub mod editor;
+pub mod files;
 pub mod shell;
 pub mod sysinfo;
 pub mod terminal;
@@ -14,5 +16,7 @@ pub struct App {
 
 pub static APPS: &[App] = &[
     App { name: "Terminal", icon: &icons::TERMINAL, launch: || { crate::task::spawn("terminal", terminal::run); } },
+    App { name: "Files", icon: &icons::FOLDER, launch: || { crate::task::spawn("files", files::run); } },
+    App { name: "Editor", icon: &icons::EDITOR, launch: || editor::open(None) },
     App { name: "About", icon: &icons::INFO, launch: || { crate::task::spawn("about", about::run); } },
 ];
