@@ -141,6 +141,16 @@ pub fn run() {
                         }
                     }
                     Key::Backspace => { t.input.pop(); }
+                    Key::Tab => {
+                        let (completed, list) = sh.complete(&t.input);
+                        if let Some(list) = list {
+                            t.print(&prompt);
+                            t.print(&t.input.clone());
+                            t.print("\n");
+                            t.print(&list);
+                        }
+                        t.input = completed;
+                    }
                     Key::Up | Key::Down => {
                         let n = sh.history.len();
                         if n > 0 {
