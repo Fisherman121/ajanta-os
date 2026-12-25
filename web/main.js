@@ -126,6 +126,19 @@ for (const [type, down] of [["touchstart", true], ["touchmove", null], ["touchen
   }, { passive: false });
 }
 
+// Full screen gives the 800x600 desktop the whole display, which matters
+// most on a phone; turning the phone sideways then fills it.
+document.getElementById("fullscreen").onclick = async () => {
+  try {
+    await screen.requestFullscreen();
+    if (window.screen.orientation && window.screen.orientation.lock) {
+      await window.screen.orientation.lock("landscape").catch(() => {});
+    }
+  } catch (e) {
+    status.textContent = "This browser does not allow full screen here";
+  }
+};
+
 document.getElementById("keyboard").onclick = () => document.querySelector(".phone_keyboard").focus();
 document.getElementById("restart").onclick = () => emulator.restart();
 document.getElementById("reset").onclick = async () => {
