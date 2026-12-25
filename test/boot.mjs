@@ -25,12 +25,14 @@ const keys = opt("--keys", null);
 const actions = opt("--do", null);
 const shot = opt("--shot", null);
 
+const diskExpect = opt("--disk-has", null);
 const buf = (p) => { const b = readFileSync(p); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
+let disk;
 const emu = new V86({
     wasm_path: join(vendor, "v86.wasm"),
     bios: { buffer: buf(join(vendor, "seabios.bin")) },
     vga_bios: { buffer: buf(join(vendor, "vgabios.bin")) },
-    hda: { buffer: buf(image) },
+    hda: { buffer: (disk = buf(image)) },
     memory_size: 64 << 20,
     vga_memory_size: 8 << 20,
     autostart: true,
@@ -114,6 +116,11 @@ async function finish(code) {
         mkdirSync(dirname(shot), { recursive: true });
         writeFileSync(shot, png(w, h, vga.svga_memory.subarray(0, w * h * 4)));
         console.log(`\n[test] screenshot ${w}x${h} -> ${shot}`);
+    }
+    if (diskExpect) {
+        const found = Buffer.from(disk).includes(diskExpect);
+        console.log(`\n[test] disk buffer ${found ? "contains" : "does not contain"} "${diskExpect}"`);
+        if (!found) code = 1;
     }
     emu.destroy();
     console.log(code ? "\n[test] FAILED" : `\n[test] saw "${until}"`);
