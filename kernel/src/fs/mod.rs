@@ -4,6 +4,7 @@
 //! lost if the page is closed. Recently used blocks stay in a small cache.
 pub mod layout;
 pub mod path;
+mod proc;
 
 use crate::drivers::ata;
 use crate::sync::Mutex;

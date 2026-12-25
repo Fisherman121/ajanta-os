@@ -57,6 +57,11 @@ jobs:
           node test/boot.mjs build/ajanta.img --timeout 200 --until "ACTIONS DONE"
           --do "click:55,40;;type:basic basic/primes.bas > b.txt\n;;wait:15000"
           --disk-has "89 97"
+      - name: /proc reports memory and the reading task
+        run: >
+          node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
+          --do "click:55,40;;type:cat /proc/meminfo /proc/self/status > p.txt\n;;wait:1500"
+          --disk-has "State: Running"
       - name: Get an address by DHCP and ping the gateway
         run: >
           node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"

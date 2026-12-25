@@ -1,6 +1,6 @@
 //! Directory handling and the public file system calls.
 use super::layout::*;
-use super::{path, Entry, Error, Fs, Result, FS};
+use super::{path, proc, Entry, Error, Fs, Result, FS};
 use alloc::{string::String, vec::Vec};
 
 fn name_of(e: &[u8]) -> &str {
@@ -79,6 +79,9 @@ fn with<T>(f: impl FnOnce(&mut Fs) -> Result<T>) -> Result<T> {
 }
 
 pub fn read(p: &str) -> Result<Vec<u8>> {
+    if proc::handles(p) {
+        return proc::read(p);
+    }
     with(|fs| {
         let ino = { let n = fs.walk(p)?; fs.inode(n)? };
         if ino.kind == KIND_DIR {
@@ -94,6 +97,9 @@ pub fn read_to_string(p: &str) -> Result<String> {
 
 /// Creates the file if needed and replaces its contents.
 pub fn write(p: &str, data: &[u8]) -> Result<()> {
+    if proc::handles(p) {
+        return Err(Error::BadName); // read-only
+    }
     with(|fs| {
         let n = match fs.walk(p) {
             Ok(n) => n,
@@ -118,18 +124,34 @@ pub fn append(p: &str, data: &[u8]) -> Result<()> {
 }
 
 pub fn mkdir(p: &str) -> Result<()> {
+    if proc::handles(p) {
+        return Err(Error::BadName);
+    }
     with(|fs| fs.create(p, KIND_DIR).map(|_| ()))
 }
 
 pub fn is_dir(p: &str) -> bool {
+    if proc::handles(p) {
+        return proc::is_dir(p);
+    }
     with(|fs| Ok({ let n = fs.walk(p)?; fs.inode(n)? }.kind == KIND_DIR)).unwrap_or(false)
 }
 
 pub fn exists(p: &str) -> bool {
+    if proc::handles(p) {
+        return proc::exists(p);
+    }
     with(|fs| fs.walk(p)).is_ok()
 }
 
 pub fn list(p: &str) -> Result<Vec<Entry>> {
+    if proc::handles(p) {
+        return proc::list(p);
+    }
+    let mut extra = Vec::new();
+    if p == "/" {
+        extra.push(Entry { name: "proc".into(), is_dir: true, size: 0, mtime: 0 });
+    }
     with(|fs| {
         let ino = { let n = fs.walk(p)?; fs.inode(n)? };
         if ino.kind != KIND_DIR {
@@ -141,6 +163,7 @@ pub fn list(p: &str) -> Result<Vec<Entry>> {
             let child = fs.inode(ino_of(e))?;
             out.push(Entry { name: name_of(e).into(), is_dir: child.kind == KIND_DIR, size: child.size, mtime: child.mtime });
         }
+        out.append(&mut extra);
         out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
         Ok(out)
     })
@@ -148,6 +171,9 @@ pub fn list(p: &str) -> Result<Vec<Entry>> {
 
 /// Removes a file or an empty directory.
 pub fn remove(p: &str) -> Result<()> {
+    if proc::handles(p) {
+        return Err(Error::BadName);
+    }
     with(|fs| {
         let n = fs.walk(p)?;
         if n == ROOT {
@@ -168,6 +194,9 @@ pub fn remove(p: &str) -> Result<()> {
 
 /// Moves or renames a file or directory.
 pub fn rename(from: &str, to: &str) -> Result<()> {
+    if proc::handles(from) || proc::handles(to) {
+        return Err(Error::BadName);
+    }
     if to.starts_with(from) && to.as_bytes().get(from.len()) == Some(&b'/') {
         return Err(Error::BadName); // into itself
     }
