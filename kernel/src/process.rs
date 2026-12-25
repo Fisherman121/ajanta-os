@@ -240,6 +240,54 @@ pub fn lazy_fault(addr: usize) -> bool {
     .unwrap_or(false)
 }
 
+/// Where mmap puts files: below shared memory, above the heap's range.
+const MMAP_BASE: usize = 0x6000_0000;
+const MMAP_END: usize = 0x7000_0000;
+
+/// Maps the file at `path` into the caller's memory and returns where.
+/// Nothing is read yet: each page comes from the disk on first touch (see
+/// `file_fault`). The mapping is private, so writes stay in this process.
+/// Returns the address and the file's size.
+pub fn mmap(path: &str) -> Result<(usize, usize), i32> {
+    let size = match crate::fs::read_range(path, 0, 0) {
+        Ok((_, n)) if n > 0 => n,
+        Ok(_) => return Err(-22), // EINVAL: nothing to map
+        Err(_) => return Err(-2), // ENOENT
+    };
+    crate::task::with_space(|a| {
+        let mut maps = a.maps.lock();
+        let start = maps.iter().map(|m| (m.0 + m.1 + PAGE - 1) & !(PAGE - 1)).max().unwrap_or(MMAP_BASE);
+        if start + size > MMAP_END {
+            return Err(-12); // ENOMEM
+        }
+        maps.push((start, size, String::from(path)));
+        Ok((start, size))
+    })
+    .unwrap_or(Err(-14))
+}
+
+/// A fault in a mapped file: reads that page of the file and maps it.
+/// Called with interrupts on, as the disk read can take a while.
+pub fn file_fault(addr: usize) -> bool {
+    let page = addr & !(PAGE - 1);
+    let Some(Some((start, path))) = crate::task::with_space(|a| {
+        a.maps.lock().iter().find(|m| (m.0..m.0 + m.1).contains(&addr)).map(|m| (m.0, m.2.clone()))
+    }) else {
+        return false;
+    };
+    let Ok((data, _)) = crate::fs::read_range(&path, page - start, PAGE) else { return false };
+    crate::task::with_space(|a| {
+        if a.is_mapped(page) {
+            return true; // another thread got here first
+        }
+        let Some(frame) = a.map_user(page) else { return false };
+        unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), frame as *mut u8, data.len()) };
+        a.file_pages.fetch_add(1, Relaxed);
+        true
+    })
+    .unwrap_or(false)
+}
+
 /// Starts a thread: a new task in the caller's own address space, running
 /// `entry(arg)` on the stack that ends at `stack`. It shares memory with
 /// the caller and gets a copy of its open files. Returns the thread's id;

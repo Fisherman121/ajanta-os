@@ -96,6 +96,17 @@ fn exception(f: &mut Frame) {
     if f.vector == 14 && f.err & 1 == 0 && crate::process::lazy_fault(cr2 as usize) {
         return;
     }
+    // A page of a file mapped with mmap is read from the disk on first
+    // touch. The read can take a while, so let the timer run meanwhile;
+    // only faults from ring 3 (bit 2) come here, never kernel code.
+    if f.vector == 14 && f.err & 5 == 4 {
+        crate::arch::sti();
+        let ok = crate::process::file_fault(cr2 as usize);
+        crate::arch::cli();
+        if ok {
+            return;
+        }
+    }
     // A write (bit 1) to a present page may be a copy-on-write page.
     if f.vector == 14 && f.err & 3 == 3 && crate::task::with_space(|a| a.cow_fault(cr2 as usize)) == Some(true) {
         return;

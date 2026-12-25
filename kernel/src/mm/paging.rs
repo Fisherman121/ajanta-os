@@ -131,13 +131,18 @@ pub struct AddressSpace {
     /// are only mapped when first touched (see `process::lazy_fault`).
     pub heap_start: AtomicUsize,
     pub brk: AtomicUsize,
+    /// Files mapped with mmap: (start, length, path). Their pages are read
+    /// from the disk when first touched.
+    pub maps: IrqLock<alloc::vec::Vec<(usize, usize, alloc::string::String)>>,
+    /// How many of those pages have been read in.
+    pub file_pages: AtomicUsize,
 }
 
 impl AddressSpace {
     pub fn new() -> AddressSpace {
         let dir = frame::alloc().expect("out of memory for page directory");
         unsafe { core::ptr::write_bytes(dir as *mut u8, 0, PAGE) };
-        let a = AddressSpace { dir, heap_start: AtomicUsize::new(0), brk: AtomicUsize::new(0) };
+        let a = AddressSpace { dir, heap_start: AtomicUsize::new(0), brk: AtomicUsize::new(0), maps: IrqLock::new(alloc::vec::Vec::new()), file_pages: AtomicUsize::new(0) };
         a.sync_kernel();
         a
     }
@@ -255,6 +260,7 @@ impl AddressSpace {
         }
         child.heap_start.store(self.heap_start.load(Relaxed), Relaxed);
         child.brk.store(self.brk.load(Relaxed), Relaxed);
+        *child.maps.lock() = self.maps.lock().clone();
         // The parent's pages just became read-only: drop stale TLB entries.
         unsafe { core::arch::asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _) };
         Some(child)
