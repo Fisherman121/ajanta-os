@@ -37,6 +37,7 @@ pub const SIGRETURN: u32 = 28;
 pub const SHM_OPEN: u32 = 29;
 pub const READDIR: u32 = 30;
 pub const CONNECT: u32 = 31;
+pub const MMAP: u32 = 32;
 
 /// Windows opened by user programs, by owning task. The compositor drops
 /// a window when its task ends; the handle here is dropped on the next open.
@@ -265,6 +266,19 @@ pub fn dispatch(f: &mut Frame) {
         },
         READDIR => readdir(a, b, c, f.esi),
         CONNECT => connect(a, b, c),
+        MMAP => match (user_range(a, b), user_range(c, 4)) {
+            (Some((p, n)), Some((out, _))) => {
+                let path = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(p, n) }).into_owned();
+                match crate::process::mmap(&crate::process::resolve(&path)) {
+                    Ok((addr, size)) => {
+                        unsafe { (out as *mut u32).write_unaligned(size as u32) };
+                        addr as i32
+                    }
+                    Err(e) => e,
+                }
+            }
+            _ => EFAULT,
+        },
         FORK => crate::process::fork(f),
         EXEC => match (user_range(a, b), user_range(c, f.esi)) {
             (Some((pp, pn)), Some((ap, an))) => {

@@ -97,6 +97,29 @@ pub fn read(p: &str) -> Result<Vec<u8>> {
     })
 }
 
+/// Reads up to `len` bytes at `off`, touching only the blocks that hold
+/// them. Returns the bytes and the file's whole size.
+pub fn read_range(p: &str, off: usize, len: usize) -> Result<(Vec<u8>, usize)> {
+    with(|fs| {
+        let ino = { let n = fs.walk(p)?; fs.inode(n)? };
+        if ino.kind == KIND_DIR {
+            return Err(Error::IsDir);
+        }
+        let size = ino.size as usize;
+        let end = (off + len).min(size);
+        let mut out = Vec::new();
+        if off < end {
+            let blocks = fs.data_blocks(&ino)?;
+            for bi in off / BLOCK..end.div_ceil(BLOCK) {
+                let blk = fs.read_block(blocks[bi])?;
+                let (a, b) = ((off.max(bi * BLOCK)) - bi * BLOCK, end.min((bi + 1) * BLOCK) - bi * BLOCK);
+                out.extend_from_slice(&blk[a..b]);
+            }
+        }
+        Ok((out, size))
+    })
+}
+
 pub fn read_to_string(p: &str) -> Result<String> {
     read(p).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
