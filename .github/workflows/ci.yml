@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-boot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nasm
+        run: sudo apt-get update && sudo apt-get install -y nasm
+      - name: Install Rust target
+        run: rustup target add i586-unknown-linux-gnu
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build disk image
+        run: ./build.sh
+      - name: Boot in v86 and wait for the kernel
+        run: node test/boot.mjs build/ajanta.img --timeout 120
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ajanta.img
+          path: build/ajanta.img

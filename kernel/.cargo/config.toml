@@ -1,0 +1,14 @@
+# There is no bare-metal 32-bit x86 target on stable Rust, so the kernel is
+# built for i586-unknown-linux-gnu (no SSE, x87 only) as a freestanding
+# no_std binary, linked by rust-lld with our own linker script.
+[build]
+target = "i586-unknown-linux-gnu"
+
+[target.i586-unknown-linux-gnu]
+linker = "rust-lld"
+rustflags = [
+  "-C", "linker-flavor=ld.lld",
+  "-C", "relocation-model=static",
+  "-C", "link-arg=-Tlinker.ld",
+  "-C", "link-arg=--gc-sections",
+]
