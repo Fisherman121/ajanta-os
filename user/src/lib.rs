@@ -224,6 +224,13 @@ pub fn connect(host: &str, port: u16) -> i32 {
     syscall(31, host.as_ptr() as u32, host.len() as u32, port as u32, 0)
 }
 
+/// Maps a whole file into memory, read only as its pages are touched.
+pub fn mmap(path: &str) -> Option<&'static [u8]> {
+    let mut size = 0u32;
+    let addr = syscall(32, path.as_ptr() as u32, path.len() as u32, &mut size as *mut u32 as u32, 0);
+    (addr > 0).then(|| unsafe { core::slice::from_raw_parts(addr as usize as *const u8, size as usize) })
+}
+
 /// The names in directory `path`, directories with a trailing /.
 pub fn read_dir(path: &str) -> Option<Vec<String>> {
     let mut buf = alloc::vec![0u8; 4096];

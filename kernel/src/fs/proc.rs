@@ -48,7 +48,7 @@ pub fn read(p: &str) -> Result<Vec<u8>> {
             let pages = crate::task::user_pages(t.id);
             let mut s = format!("Name:  {}\nPid:   {}\nState: {:?}\nNice:  {}\nCPU:   {} ms\n", t.name, t.id, t.state, t.nice, t.cpu_ticks * 10);
             s += &match pages {
-                Some(n) => format!("Mode:  user, {} KiB mapped\n", n * 4),
+                Some(n) => format!("Mode:  user, {} KiB mapped\nFile:  {} pages read in by mmap\n", n * 4, crate::task::file_pages(t.id)),
                 None => String::from("Mode:  kernel\n"),
             };
             s
