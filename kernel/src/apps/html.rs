@@ -105,7 +105,39 @@ fn attr(tag: &str, name: &str) -> Option<String> {
         q @ ('"' | '\'') => (q, &rest[1..]),
         _ => (' ', rest),
     };
-    Some(String::from(&body[..body.find(quote).unwrap_or(body.len())]))
+    Some(decode_entities(&body[..body.find(quote).unwrap_or(body.len())]))
+}
+
+/// Replaces character references such as &amp; in an attribute value,
+/// keeping the text as UTF-8 (addresses must not go through the font map).
+fn decode_entities(v: &str) -> String {
+    let mut out = String::new();
+    let mut rest = v;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let named = after.find(';').filter(|&n| n < 10).map(|n| (n, &after[..n]));
+        let ch = named.and_then(|(_, name)| match name {
+            "amp" => Some('&'),
+            "quot" => Some('"'),
+            "apos" | "#39" => Some('\''),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            _ => name.strip_prefix('#').and_then(|d| d.parse::<u32>().ok()).and_then(char::from_u32),
+        });
+        match (named, ch) {
+            (Some((n, _)), Some(c)) => {
+                out.push(c);
+                rest = &after[n + 1..];
+            }
+            _ => {
+                out.push('&');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 pub fn parse(html: &str) -> Page {

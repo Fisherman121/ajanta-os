@@ -28,6 +28,18 @@ pub fn http_get(url: &str) -> Result<(String, Vec<u8>), String> {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, "/"),
     };
+    // The request line must be ASCII: percent-encode anything else, such
+    // as the accented letters in many Wikipedia titles.
+    let mut path_enc = String::new();
+    let path = &path[..path.find('#').unwrap_or(path.len())]; // fragments stay in the browser
+    for b in path.bytes() {
+        if b > 0x20 && b < 0x7F {
+            path_enc.push(b as char);
+        } else {
+            let _ = write!(path_enc, "%{:02X}", b);
+        }
+    }
+    let path = path_enc.as_str();
     let ip = dns::resolve(host).map_err(|e| format!("{}: {}", host, e))?;
     let conn = tcp::connect(ip, 80).map_err(|e| format!("{}: {}", host, e))?;
     let req = format!("GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: Ajanta/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n", path, host);
