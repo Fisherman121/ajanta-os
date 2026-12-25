@@ -30,6 +30,8 @@ jobs:
         run: rustup target add i586-unknown-linux-gnu
       - name: Build disk image
         run: ./build.sh
+      - name: Tag the script with the commit, so browsers load the new one
+        run: sed -i "s|src=\"main.js\"|src=\"main.js?v=${GITHUB_SHA::7}\"|" web/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
