@@ -88,3 +88,24 @@ isr_table:
 %assign i i+1
 %endrep
     dd isr128
+
+section .text
+; void enter_user(u32 entry, u32 user_esp)
+;
+; Drops to ring 3 by building the frame an interrupt from user mode would
+; have left (SS, ESP, EFLAGS, CS, EIP) and executing iret.
+global enter_user
+enter_user:
+    mov ecx, [esp + 4]              ; entry point
+    mov edx, [esp + 8]              ; user stack
+    mov ax, 0x23                    ; user data selector, RPL 3
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    push 0x23                       ; SS
+    push edx                        ; ESP
+    push 0x202                      ; EFLAGS: interrupts on
+    push 0x1B                       ; CS: user code, RPL 3
+    push ecx                        ; EIP
+    iretd
