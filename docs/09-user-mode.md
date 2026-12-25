@@ -55,6 +55,8 @@ The scheduler loads the next task's directory into `CR3` on every switch (or the
 | 24 | `thread(entry, arg, stack)` | starts a thread in this address space; `wait` joins it |
 | 25 | `futex_wait(addr, value)` | sleeps while the word at `addr` holds `value` |
 | 26 | `futex_wake(addr, n)` | wakes up to `n` threads sleeping on `addr` |
+| 27 | `signal(handler)` | runs `handler` on Ctrl+C instead of ending; 0 restores that |
+| 28 | `sigreturn(saved)` | resumes the state a signal interrupted |
 
 `life` uses the last three: a Game of Life that computes and draws every pixel in ring 3 and hands the frame to the kernel, which copies it into the window's canvas. The compositor treats it like any other window, and closes it if the program is stopped with Ctrl+C.
 
@@ -116,6 +118,12 @@ A thread is a task that shares its creator's address space. The space is referen
 
 The `threads` program shows why this matters. Four threads each add a million to one counter. Without the lock, about three quarters of the additions are lost: a thread is preempted between reading the counter and writing it back, and its write erases everything the others added meanwhile. With the mutex the total is exact. One detail of the emulator showed up here: v86 only delivers interrupts where a block of compiled code ends, so with a straight-line loop body the preemption always fell between iterations and nothing was lost. The demo puts a real loop between the read and the write.
 
+## Signals
+
+Ctrl+C in Terminal used to end the program at once. A program can now install a handler instead, the way Unix programs catch `SIGINT`. The terminal marks a signal pending on the task and wakes it if it was sleeping. The signal is delivered at the last moment before the kernel returns to ring 3, at the end of every interrupt or system call: the kernel copies the user's saved registers, including the stack pointer and EFLAGS, onto the user stack, and changes the frame so that `iret` lands in the handler with the address of that copy as its argument. The handler calls `sigreturn` with it when it is done, and the program continues exactly where it was, as `sigtest` checks by comparing its result with an uninterrupted run.
+
+`sigreturn` trusts user memory as little as it can. The segment registers are kept from the current frame, so a forged copy cannot return to ring 0, and only the arithmetic flags come from the copy, so it cannot clear the interrupt flag or raise its I/O privilege. A read that would wait for input returns `EINTR` while a signal is pending, so the handler runs straight away.
+
 ## Faults
 
 The `fault` program reads address `0x00100000`, where the kernel lives. That page is present but supervisor-only, so the CPU raises a page fault with error code 5 (present, user mode, read). The handler sees from the saved CS that the fault came from ring 3, writes a message to the program's pipe and ends the task. Its address space is freed when the task is reaped.
@@ -134,4 +142,5 @@ The `fault` program reads address `0x00100000`, where the kernel lives. That pag
 - *Why does `exec` keep the descriptors?* So the shell can set up a child's input and output with ordinary calls between `fork` and `exec`, and the program never needs to know where its output goes.
 - *Why a futex rather than a kernel mutex?* The common case, a free lock, never enters the kernel. The kernel only provides sleeping and waking on an address, and the lock itself lives in user memory.
 - *What stops a lost wake-up?* `futex_wait` compares the word with the expected value after interrupts are off and before sleeping. If the holder released in between, the value differs and the call returns at once.
+- *Where is a signal delivered, and why there?* On the way back to user mode, with interrupts off. That is the one point where the kernel holds the complete user state in the interrupt frame and nothing of its own is in the middle of being done.
 - *How does the child know it is the child?* Its saved EAX was set to 0 before it was resumed; the parent's EAX gets the child's id.
