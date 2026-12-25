@@ -25,7 +25,7 @@ extern "C" {
 }
 
 pub fn init(info: &BootInfo) {
-    let kernel_end = unsafe { core::ptr::addr_of!(__kernel_end) as usize };
+    let kernel_end = core::ptr::addr_of!(__kernel_end) as usize;
     let first_free = kernel_end.div_ceil(4096);
     let mut f = FRAMES.lock();
     for r in info.memory_map() {

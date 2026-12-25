@@ -72,7 +72,7 @@ fn main() -> i32 {
     let mut s = user::uptime_ms() | 1;
     seed(&mut s);
     let (mut paused, mut gens) = (false, 0u32);
-    let mut paint = |x: i32, y: i32| {
+    let paint = |x: i32, y: i32| {
         let (cx, cy) = (x as usize / CELL, y as usize / CELL);
         if cx < CW && cy < CH { unsafe { (*core::ptr::addr_of_mut!(CELLS))[cy][cx] = 2 } }
     };
