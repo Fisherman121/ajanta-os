@@ -11,8 +11,26 @@ use crate::mm::paging::AddressSpace;
 
 /// Output of a user program, read by the terminal that started it.
 pub struct Pipe {
+    /// What the program wrote.
     pub text: String,
     pub exit: Option<i32>,
+    /// What the program has yet to read, and whether more can come.
+    pub input: alloc::collections::VecDeque<u8>,
+    pub eof: bool,
+    /// The command line it was started with, program name first.
+    pub args: String,
+}
+
+impl Pipe {
+    pub fn new(args: &str, input: Option<&str>) -> Pipe {
+        Pipe {
+            text: String::new(),
+            exit: None,
+            input: input.unwrap_or("").bytes().collect(),
+            eof: input.is_some(),
+            args: args.into(),
+        }
+    }
 }
 pub type PipeRef = Arc<IrqLock<Pipe>>;
 

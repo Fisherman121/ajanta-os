@@ -17,6 +17,8 @@ pub const WIN_OPEN: u32 = 9;
 pub const WIN_DRAW: u32 = 10;
 pub const WIN_EVENT: u32 = 11;
 pub const SBRK: u32 = 12;
+pub const READ: u32 = 13;
+pub const ARGS: u32 = 14;
 
 /// Windows opened by user programs, by owning task. The compositor drops
 /// a window when its task ends; the handle here is dropped on the next open.
@@ -85,6 +87,39 @@ fn win_event(id: u32, out: u32) -> i32 {
     };
     unsafe { core::ptr::copy_nonoverlapping(rec.as_ptr() as *const u8, p, 16) };
     1
+}
+
+/// Waits for input and copies up to `len` bytes of it. Returns 0 once
+/// the input is closed and empty.
+fn read(buf: u32, len: u32) -> i32 {
+    let Some((p, n)) = user_range(buf, len) else { return EFAULT };
+    let Some(pipe) = crate::task::current_pipe() else { return 0 };
+    loop {
+        {
+            let mut q = pipe.lock();
+            if !q.input.is_empty() {
+                let k = n.min(q.input.len());
+                for i in 0..k {
+                    let b = q.input.pop_front().unwrap();
+                    unsafe { *p.add(i) = b };
+                }
+                return k as i32;
+            }
+            if q.eof {
+                return 0;
+            }
+        }
+        crate::task::sleep_ms(10);
+    }
+}
+
+/// Copies the command line into `buf` and returns its full length.
+fn args(buf: u32, len: u32) -> i32 {
+    let Some((p, n)) = user_range(buf, len) else { return EFAULT };
+    let text = crate::task::current_pipe().map(|q| q.lock().args.clone()).unwrap_or_default();
+    let k = n.min(text.len());
+    unsafe { core::ptr::copy_nonoverlapping(text.as_ptr(), p, k) };
+    text.len() as i32
 }
 
 const EFAULT: i32 = -14;
@@ -157,6 +192,8 @@ pub fn dispatch(f: &mut Frame) {
         },
         WIN_DRAW => win_draw(a, b, c),
         WIN_EVENT => win_event(a, b),
+        READ => read(a, b),
+        ARGS => args(a, b),
         SBRK => crate::process::sbrk(a as i32).map(|p| p as i32).unwrap_or(-12), // ENOMEM
         _ => -38, // ENOSYS
     };

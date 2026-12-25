@@ -137,14 +137,24 @@ impl Shell {
             "exit" => return Outcome::Exit,
             _ => {}
         }
-        // A program from /bin (or a path) runs as its own user process.
-        let first = words(line).into_iter().next().unwrap_or_default();
-        if !line.contains('|') && !line.contains('>') {
-            let candidate = if first.contains('/') { self.path(&first) } else { alloc::format!("/bin/{}", first) };
-            if !BUILTINS.contains(&first.as_str()) && fs::exists(&candidate) && !fs::is_dir(&candidate) {
-                return match crate::process::spawn(&candidate) {
+        // A program from /bin (or a path) runs as its own user process. It
+        // can be the last stage of a pipeline, reading the earlier output.
+        let (head, last) = match line.rfind('|') {
+            Some(i) => (Some(&line[..i]), line[i + 1..].trim()),
+            None => (None, line),
+        };
+        if !last.contains('>') {
+            if let Some(prog) = self.program(last) {
+                let input = match head {
+                    Some(h) => match self.pipeline(h) {
+                        Ok(out) => Some(out),
+                        Err(e) => return Outcome::Text(e),
+                    },
+                    None => None,
+                };
+                return match crate::process::spawn(&prog, last, input.as_deref()) {
                     Ok((id, pipe)) => Outcome::Program(id, pipe),
-                    Err(e) => Outcome::Text(format!("{}: {}\n", first, e)),
+                    Err(e) => Outcome::Text(format!("{}: {}\n", last, e)),
                 };
             }
         }
@@ -153,24 +163,42 @@ impl Shell {
             (None, Some(i)) => (&line[..i], Some((line[i + 1..].trim(), false))),
             _ => (line, None),
         };
-        let mut input: Option<String> = None;
-        for stage in cmdline.split('|') {
-            let w = words(stage);
-            if w.is_empty() {
-                return Outcome::Text("syntax error near |\n".into());
-            }
-            match self.command(&w, input.as_deref()) {
-                Ok(out) => input = Some(out),
-                Err(e) => return Outcome::Text(format!("{}: {}\n", w[0], e)),
-            }
-        }
-        let out = input.unwrap_or_default();
+        let out = match self.pipeline(cmdline) {
+            Ok(out) => out,
+            Err(e) => return Outcome::Text(e),
+        };
         if let Some((file, append)) = redirect {
             let p = self.path(file);
             let r = if append { fs::append(&p, out.as_bytes()) } else { fs::write(&p, out.as_bytes()) };
             return Outcome::Text(match r { Ok(()) => String::new(), Err(e) => format!("{}: {}\n", file, e) });
         }
         Outcome::Text(out)
+    }
+
+    /// The path of the program a command names, if it is one.
+    fn program(&self, cmd: &str) -> Option<String> {
+        let first = words(cmd).into_iter().next()?;
+        let candidate = if first.contains('/') { self.path(&first) } else { format!("/bin/{}", first) };
+        (!BUILTINS.contains(&first.as_str()) && fs::exists(&candidate) && !fs::is_dir(&candidate)).then_some(candidate)
+    }
+
+    /// Runs built-in stages joined by `|`, each reading the one before.
+    fn pipeline(&mut self, cmdline: &str) -> Result<String, String> {
+        let mut input: Option<String> = None;
+        for stage in cmdline.split('|') {
+            let w = words(stage);
+            if w.is_empty() {
+                return Err("syntax error near |\n".into());
+            }
+            if self.program(stage).is_some() {
+                return Err(format!("{}: a program can only be the last stage\n", w[0]));
+            }
+            match self.command(&w, input.as_deref()) {
+                Ok(out) => input = Some(out),
+                Err(e) => return Err(format!("{}: {}\n", w[0], e)),
+            }
+        }
+        Ok(input.unwrap_or_default())
     }
 
     fn command(&mut self, w: &[String], input: Option<&str>) -> Res {

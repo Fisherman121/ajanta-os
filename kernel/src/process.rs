@@ -61,11 +61,13 @@ fn parse(elf: &[u8]) -> Result<(usize, Vec<Segment>), &'static str> {
     Ok((entry, segs))
 }
 
-/// Starts the program at `path` and returns its task id and output pipe.
-pub fn spawn(path: &str) -> Result<(u32, PipeRef), String> {
+/// Starts the program at `path` with the command line `args`. If `input`
+/// is given it is all the program will read; otherwise the caller feeds
+/// the pipe. Returns the task id and the pipe.
+pub fn spawn(path: &str, args: &str, input: Option<&str>) -> Result<(u32, PipeRef), String> {
     let elf = crate::fs::read(path).map_err(|e| alloc::format!("{}", e))?;
     let (entry, segs) = parse(&elf).map_err(String::from)?;
-    let pipe: PipeRef = Arc::new(IrqLock::new(Pipe { text: String::new(), exit: None }));
+    let pipe: PipeRef = Arc::new(IrqLock::new(Pipe::new(args, input)));
     let name = crate::fs::path::split(path).1;
     let id = crate::task::spawn_with_pipe(name, Some(pipe.clone()), move || start(elf, entry, segs));
     Ok((id, pipe))
