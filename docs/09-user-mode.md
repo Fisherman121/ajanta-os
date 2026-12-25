@@ -57,6 +57,7 @@ The scheduler loads the next task's directory into `CR3` on every switch (or the
 | 26 | `futex_wake(addr, n)` | wakes up to `n` threads sleeping on `addr` |
 | 27 | `signal(handler)` | runs `handler` on Ctrl+C instead of ending; 0 restores that |
 | 28 | `sigreturn(saved)` | resumes the state a signal interrupted |
+| 29 | `shm_open(name, size)` | maps a named shared memory region and returns its address |
 
 `life` uses the last three: a Game of Life that computes and draws every pixel in ring 3 and hands the frame to the kernel, which copies it into the window's canvas. The compositor treats it like any other window, and closes it if the program is stopped with Ctrl+C.
 
@@ -124,6 +125,10 @@ Ctrl+C in Terminal used to end the program at once. A program can now install a 
 
 `sigreturn` trusts user memory as little as it can. The segment registers are kept from the current frame, so a forged copy cannot return to ring 0, and only the arithmetic flags come from the copy, so it cannot clear the interrupt flag or raise its I/O privilege. A read that would wait for input returns `EINTR` while a signal is pending, so the handler runs straight away.
 
+## Shared memory
+
+`shm_open(name, size)` maps a named region of up to 1 MiB, creating it the first time. Every process that opens the same name gets the same physical frames, at the same address: regions have fixed 1 MiB slots from `0x7000_0000`, so a pointer stored inside one means the same in every process. The pages carry a "shared" bit in a spare page table bit, and `fork` leaves those pages writable instead of turning them copy-on-write, since copying them would quietly break the sharing. The table of regions holds one reference to each frame, so a region lasts until reboot, like a file in `/dev/shm` that nobody removes. `shmtest` forks, and the child hands five messages to the parent through a region, with a sequence number in the first word saying whose turn it is.
+
 ## Faults
 
 The `fault` program reads address `0x00100000`, where the kernel lives. That page is present but supervisor-only, so the CPU raises a page fault with error code 5 (present, user mode, read). The handler sees from the saved CS that the fault came from ring 3, writes a message to the program's pipe and ends the task. Its address space is freed when the task is reaped.
@@ -155,4 +160,5 @@ User programs are built with frame pointers, so every frame starts with the call
 - *What stops a lost wake-up?* `futex_wait` compares the word with the expected value after interrupts are off and before sleeping. If the holder released in between, the value differs and the call returns at once.
 - *Where is a signal delivered, and why there?* On the way back to user mode, with interrupts off. That is the one point where the kernel holds the complete user state in the interrupt frame and nothing of its own is in the middle of being done.
 - *Why do backtraces need frame pointers?* Without them the stack holds return addresses but nothing that says where each frame starts; a debugger then needs unwind tables (DWARF CFI), which the kernel would have to parse.
+- *Why the same address in every process?* So pointers inside the region stay valid everywhere. The cost is a fixed number of slots; mapping at any free address would need offsets instead of pointers.
 - *How does the child know it is the child?* Its saved EAX was set to 0 before it was resumed; the parent's EAX gets the child's id.
