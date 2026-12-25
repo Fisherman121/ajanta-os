@@ -9,8 +9,9 @@ use core::fmt::Write;
 
 pub enum Outcome {
     Text(String),
-    /// A user program was started; the terminal shows its output.
-    Program(u32, crate::task::PipeRef),
+    /// A user program was started. The terminal shows its output, or
+    /// writes it to the file given (appending if the flag is set).
+    Program(u32, crate::task::PipeRef, Option<(String, bool)>),
     Clear,
     Exit,
 }
@@ -137,32 +138,31 @@ impl Shell {
             "exit" => return Outcome::Exit,
             _ => {}
         }
-        // A program from /bin (or a path) runs as its own user process. It
-        // can be the last stage of a pipeline, reading the earlier output.
-        let (head, last) = match line.rfind('|') {
-            Some(i) => (Some(&line[..i]), line[i + 1..].trim()),
-            None => (None, line),
-        };
-        if !last.contains('>') {
-            if let Some(prog) = self.program(last) {
-                let input = match head {
-                    Some(h) => match self.pipeline(h) {
-                        Ok(out) => Some(out),
-                        Err(e) => return Outcome::Text(e),
-                    },
-                    None => None,
-                };
-                return match crate::process::spawn(&prog, last, input.as_deref()) {
-                    Ok((id, pipe)) => Outcome::Program(id, pipe),
-                    Err(e) => Outcome::Text(format!("{}: {}\n", last, e)),
-                };
-            }
-        }
         let (cmdline, redirect) = match (line.find(">>"), line.find('>')) {
             (Some(i), _) => (&line[..i], Some((line[i + 2..].trim(), true))),
             (None, Some(i)) => (&line[..i], Some((line[i + 1..].trim(), false))),
             _ => (line, None),
         };
+        // A program from /bin (or a path) runs as its own user process. It
+        // can be the last stage of a pipeline, reading the earlier output.
+        let (head, last) = match cmdline.rfind('|') {
+            Some(i) => (Some(&cmdline[..i]), cmdline[i + 1..].trim()),
+            None => (None, cmdline.trim()),
+        };
+        if let Some(prog) = self.program(last) {
+            let input = match head {
+                Some(h) => match self.pipeline(h) {
+                    Ok(out) => Some(out),
+                    Err(e) => return Outcome::Text(e),
+                },
+                None => None,
+            };
+            let to = redirect.map(|(f, append)| (self.path(f), append));
+            return match crate::process::spawn(&prog, last, input.as_deref()) {
+                Ok((id, pipe)) => Outcome::Program(id, pipe, to),
+                Err(e) => Outcome::Text(format!("{}: {}\n", last, e)),
+            };
+        }
         let out = match self.pipeline(cmdline) {
             Ok(out) => out,
             Err(e) => return Outcome::Text(e),
