@@ -81,6 +81,10 @@ extern "C" fn isr_dispatch(f: &mut Frame) {
         0x80 => crate::syscall::dispatch(f),
         _ => {}
     }
+    // Interrupts are off again on the way out, so the check below and the
+    // return to ring 3 cannot be split by another signal arriving.
+    crate::arch::cli();
+    crate::process::deliver_signal(f);
 }
 
 fn exception(f: &mut Frame) {

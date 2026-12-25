@@ -124,6 +124,9 @@ impl File {
                 }
                 File::PipeWrite(_) => return EBADF,
             }
+            if crate::task::signal_pending() {
+                return -4; // EINTR: let the handler run
+            }
             crate::task::sleep_ms(10);
         }
     }

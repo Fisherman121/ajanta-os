@@ -181,6 +181,31 @@ impl Drop for Thread {
     }
 }
 
+static mut ON_INTERRUPT: Option<fn()> = None;
+
+/// Runs `f` when the user presses Ctrl+C, instead of ending the program.
+/// `f` runs on the program's own stack between two of its instructions,
+/// like a Unix signal handler, so it should only set flags or print.
+pub fn on_interrupt(f: fn()) {
+    unsafe { ON_INTERRUPT = Some(f) };
+    syscall(27, sig_entry as *const () as u32, 0, 0, 0);
+}
+
+/// Goes back to ending the program on Ctrl+C.
+pub fn default_interrupt() {
+    syscall(27, 0, 0, 0, 0);
+}
+
+/// Where the kernel sends a signal: `saved` is the interrupted state,
+/// which sigreturn puts back.
+extern "C" fn sig_entry(saved: u32) -> ! {
+    if let Some(f) = unsafe { ON_INTERRUPT } {
+        f();
+    }
+    syscall(28, saved, 0, 0, 0);
+    unreachable!("sigreturn came back")
+}
+
 /// Sleeps while `word` holds `expected`.
 pub fn futex_wait(word: &core::sync::atomic::AtomicU32, expected: u32) {
     syscall(25, word as *const _ as u32, expected, 0, 0);

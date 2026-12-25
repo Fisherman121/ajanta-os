@@ -123,7 +123,7 @@ pub fn run() {
                         Key::Char(b'c') if k.ctrl => {
                             // Stop the program in the foreground: a child
                             // the program started, if there is one.
-                            crate::task::kill(crate::task::newest_on_pipe(pipe).unwrap_or(*id));
+                            crate::task::interrupt(crate::task::newest_on_pipe(pipe).unwrap_or(*id));
                             t.input.clear();
                             t.print("^C\n");
                         }
