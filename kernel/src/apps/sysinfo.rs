@@ -71,6 +71,14 @@ pub fn command(w: &[alloc::string::String], o: &mut String, cwd: &str) -> Result
             (app.launch)();
         }
         "reboot" => crate::arch::reboot(),
+        "crash" => {
+            // A kernel task that dereferences a null pointer: page 0 is not
+            // mapped, so it faults, and only that task ends.
+            let id = crate::task::spawn("crash", || unsafe {
+                core::ptr::read_volatile(core::ptr::null::<u32>());
+            });
+            let _ = writeln!(o, "started task {}; see dmesg for how it ended", id);
+        }
         _ => return Err(String::from("command not found (try: help)")),
     }
     Ok(())
