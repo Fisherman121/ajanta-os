@@ -25,11 +25,13 @@ A **new task** gets a hand-built stack: EFLAGS with interrupts off, four zero re
 
 ## Scheduling
 
-Round robin with 20 ms slices:
+Round robin, with a time slice that depends on the task's nice level:
 
 - The timer calls `tick`, which charges the tick to the running task and calls `schedule` when the slice is used up.
 - `schedule` wakes sleepers whose time has come, then picks the next `Ready` task after the current one. Task 0 (idle, which only runs `hlt`) is picked only when nothing else is ready, and when idle is running, every tick checks for work.
 - Dead tasks are reaped on the next schedule: their stack pages are unmapped and the frames freed. A task cannot free its own stack while running on it, so this always happens from another task.
+
+Each task has a nice level from 0 to 3, 2 by default, set with `renice <level> <id>`. It only changes the slice: 80, 40, 20 or 10 ms. Every ready task still gets a turn in each round, so a nice task gets less of the CPU but can never be starved, which strict priorities (always run the highest ready task) would allow without aging. With two busy `spin` tasks at levels 0 and 3, the first gets about eight times the CPU of the second, which Monitor and `/proc/<id>/status` show.
 
 `schedule` disables interrupts itself, so it is safe to call from a task (`yield_now`, `sleep_ms`, `block`) and from the timer interrupt.
 
@@ -48,5 +50,10 @@ At boot, two tasks spin in tight loops that never yield. After 200 ms both count
 ## Limits and next steps
 
 - The exception handler runs on the faulting task's stack, so overflowing into the guard page faults again while the CPU pushes the exception frame. On real hardware that becomes a double fault, and a task gate for `#DF` (or for `#PF`) would switch to a fresh stack and let the kernel end just that task. I tried this: v86 enters the page-fault task correctly, but it does not implement switching back with a far jump or a nested-task `iret`, and it never raises `#DF` for a fault during exception delivery. So in the browser a kernel stack overflow stops the emulator, and the design note records why.
-- No priorities. A priority field plus several run queues would be the next step.
-- The x87 FPU state is not saved on a switch, so the kernel avoids floating point entirely.
+- Nice levels change how long a task runs, not how soon it runs. An interactive task that wakes up still waits for its turn; a scheduler that favours tasks that slept (like CFS or a multilevel feedback queue) would answer faster.
+- The kernel itself avoids floating point. User programs may use it, since the FPU state is saved on every switch (see the user mode note).
+
+## Questions to expect
+
+- *Why not strict priorities?* A busy high-priority task would keep a lower one from ever running. Weighting the slice keeps every task moving with no extra bookkeeping.
+- *How long does a task wait for the CPU?* At most one round: the sum of the other ready tasks' slices.

@@ -46,7 +46,7 @@ pub fn read(p: &str) -> Result<Vec<u8>> {
         [id, "status"] => {
             let t = task(id).ok_or(Error::NotFound)?;
             let pages = crate::task::user_pages(t.id);
-            let mut s = format!("Name:  {}\nPid:   {}\nState: {:?}\nCPU:   {} ms\n", t.name, t.id, t.state, t.cpu_ticks * 10);
+            let mut s = format!("Name:  {}\nPid:   {}\nState: {:?}\nNice:  {}\nCPU:   {} ms\n", t.name, t.id, t.state, t.nice, t.cpu_ticks * 10);
             s += &match pages {
                 Some(n) => format!("Mode:  user, {} KiB mapped\n", n * 4),
                 None => String::from("Mode:  kernel\n"),

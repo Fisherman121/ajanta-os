@@ -40,7 +40,15 @@ pub type PipeRef = Arc<IrqLock<Pipe>>;
 
 const SLOT: usize = 64 * 1024; // guard page + 60 KiB stack
 const MAX_TASKS: usize = 64;
-const SLICE_TICKS: u32 = 2; // 20 ms at 100 Hz
+const SLICE_TICKS: u32 = 2; // 20 ms at 100 Hz, for the default nice level
+const DEFAULT_NICE: u8 = 2;
+
+/// Ticks a task may run before the next one gets the CPU: 80, 40, 20 or
+/// 10 ms for nice 0 to 3. Every ready task still gets a turn each round,
+/// so a nice task runs less but never starves.
+fn slice_for(nice: u8) -> u32 {
+    SLICE_TICKS << DEFAULT_NICE >> nice.min(3)
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum State {
@@ -62,6 +70,8 @@ struct Task {
     /// Yielding mutexes held; a kill waits until this drops to zero.
     locks: u32,
     kill_pending: bool,
+    /// 0 to 3, higher is nicer to others: a shorter time slice.
+    nice: u8,
     /// User address of the program's interrupt handler, 0 for none.
     sig_handler: u32,
     /// An interrupt (Ctrl+C) that the handler has not been run for yet.
@@ -101,7 +111,7 @@ extern "C" {
 pub fn init() {
     let mut s = SCHED.lock();
     s.tasks.push(Box::new(Task {
-        id: 0, name: "idle".into(), state: State::Running, esp: 0, slot: None, wake_at: 0, cpu_ticks: 0, locks: 0, kill_pending: false, sig_handler: 0, sig_pending: false,
+        id: 0, name: "idle".into(), state: State::Running, esp: 0, slot: None, wake_at: 0, cpu_ticks: 0, locks: 0, kill_pending: false, nice: DEFAULT_NICE, sig_handler: 0, sig_pending: false,
         space: None, pipe: None, fds: Vec::new(), kstack_top: 0,
     }));
     kprintln!("[ ok ] scheduler: round robin, {} ms slices", SLICE_TICKS * 10);
@@ -151,7 +161,7 @@ pub fn spawn_with_pipe(name: &str, pipe: Option<PipeRef>, f: impl FnOnce() + Sen
     s.next_id += 1;
     s.tasks.push(Box::new(Task {
         id, name: name.into(), state: State::Ready, esp, slot: Some(slot), wake_at: 0, cpu_ticks: 0,
-        locks: 0, kill_pending: false, sig_handler: 0, sig_pending: false, space: None, pipe, fds: Vec::new(), kstack_top: (base + SLOT) as u32,
+        locks: 0, kill_pending: false, nice: DEFAULT_NICE, sig_handler: 0, sig_pending: false, space: None, pipe, fds: Vec::new(), kstack_top: (base + SLOT) as u32,
     }));
     id
 }
@@ -245,7 +255,7 @@ pub fn tick() {
         let cur = s.current;
         s.tasks[cur].cpu_ticks += 1;
         s.slice += 1;
-        (cur == 0 && s.idle_mode) || s.slice >= SLICE_TICKS
+        (cur == 0 && s.idle_mode) || s.slice >= slice_for(s.tasks[cur].nice)
     };
     if preempt {
         schedule();
@@ -356,6 +366,16 @@ pub fn interrupt(id: u32) -> bool {
     kill(id)
 }
 
+/// Sets task `id`'s nice level, 0 to 3. Returns false if there is no
+/// such task.
+pub fn set_nice(id: u32, nice: u8) -> bool {
+    let mut s = SCHED.lock();
+    match s.tasks.iter_mut().find(|t| t.id == id && t.state != State::Dead) {
+        Some(t) => { t.nice = nice.min(3); true }
+        None => false,
+    }
+}
+
 /// Installs the current task's interrupt handler, returning the old one.
 pub fn set_sig_handler(addr: u32) -> u32 {
     let mut s = SCHED.lock();
@@ -396,6 +416,7 @@ pub fn lock_held(delta: i32) {
 }
 
 pub struct Info {
+    pub nice: u8,
     pub id: u32,
     pub name: String,
     pub state: State,
@@ -404,7 +425,7 @@ pub struct Info {
 
 pub fn list() -> Vec<Info> {
     SCHED.lock().tasks.iter().filter(|t| t.state != State::Dead)
-        .map(|t| Info { id: t.id, name: t.name.clone(), state: t.state, cpu_ticks: t.cpu_ticks })
+        .map(|t| Info { nice: t.nice, id: t.id, name: t.name.clone(), state: t.state, cpu_ticks: t.cpu_ticks })
         .collect()
 }
 
