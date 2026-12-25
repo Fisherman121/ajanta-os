@@ -136,6 +136,114 @@ pub fn dup2(old: u32, new: u32) -> i32 {
     syscall(23, old, new, 0, 0)
 }
 
+/// A thread of this program. `join` waits for it and frees its stack.
+pub struct Thread {
+    pub id: u32,
+    stack: Option<Vec<u8>>,
+}
+
+const THREAD_STACK: usize = 64 << 10;
+
+/// Runs `f(arg)` in a new thread that shares this program's memory.
+pub fn spawn(f: fn(usize), arg: usize) -> Option<Thread> {
+    let stack: Vec<u8> = Vec::with_capacity(THREAD_STACK);
+    // What the thread runs: kept on the heap until it starts.
+    let job = alloc::boxed::Box::into_raw(alloc::boxed::Box::new((f, arg)));
+    let top = stack.as_ptr() as u32 + THREAD_STACK as u32;
+    let id = syscall(24, trampoline as usize as u32, job as u32, top, 0);
+    if id < 0 {
+        drop(unsafe { alloc::boxed::Box::from_raw(job) });
+        return None;
+    }
+    Some(Thread { id: id as u32, stack: Some(stack) })
+}
+
+extern "C" fn trampoline(job: *mut (fn(usize), usize)) -> ! {
+    let (f, arg) = *unsafe { alloc::boxed::Box::from_raw(job) };
+    f(arg);
+    exit(0)
+}
+
+impl Thread {
+    pub fn join(mut self) -> i32 {
+        let code = wait(self.id);
+        drop(self.stack.take());
+        code
+    }
+}
+
+impl Drop for Thread {
+    fn drop(&mut self) {
+        // Not joined: the thread may still be using its stack, so keep it.
+        if let Some(s) = self.stack.take() {
+            core::mem::forget(s);
+        }
+    }
+}
+
+/// Sleeps while `word` holds `expected`.
+pub fn futex_wait(word: &core::sync::atomic::AtomicU32, expected: u32) {
+    syscall(25, word as *const _ as u32, expected, 0, 0);
+}
+
+/// Wakes up to `n` threads sleeping on `word`.
+pub fn futex_wake(word: &core::sync::atomic::AtomicU32, n: u32) {
+    syscall(26, word as *const _ as u32, n, 0, 0);
+}
+
+/// A lock that sleeps in the kernel when it has to wait (the classic
+/// three-state futex mutex): 0 free, 1 held, 2 held with waiters. Taking
+/// and releasing a free lock makes no system call at all.
+pub struct Mutex<T> {
+    state: core::sync::atomic::AtomicU32,
+    value: core::cell::UnsafeCell<T>,
+}
+
+unsafe impl<T: Send> Sync for Mutex<T> {}
+
+pub struct Guard<'a, T> {
+    m: &'a Mutex<T>,
+}
+
+impl<T> Mutex<T> {
+    pub const fn new(v: T) -> Mutex<T> {
+        Mutex { state: core::sync::atomic::AtomicU32::new(0), value: core::cell::UnsafeCell::new(v) }
+    }
+
+    pub fn lock(&self) -> Guard<'_, T> {
+        use core::sync::atomic::Ordering::*;
+        if self.state.compare_exchange(0, 1, Acquire, Relaxed).is_err() {
+            // Mark the lock contended and sleep until it is free.
+            while self.state.swap(2, Acquire) != 0 {
+                futex_wait(&self.state, 2);
+            }
+        }
+        Guard { m: self }
+    }
+}
+
+impl<T> Drop for Guard<'_, T> {
+    fn drop(&mut self) {
+        use core::sync::atomic::Ordering::*;
+        if self.m.state.swap(0, Release) == 2 {
+            futex_wake(&self.m.state, 1);
+        }
+    }
+}
+
+impl<T> core::ops::Deref for Guard<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        unsafe { &*self.m.value.get() }
+    }
+}
+
+impl<T> core::ops::DerefMut for Guard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        unsafe { &mut *self.m.value.get() }
+    }
+}
+
 /// Standard input with a small buffer, so reading a line at a time does
 /// not make a system call per byte.
 pub struct Stdin {
