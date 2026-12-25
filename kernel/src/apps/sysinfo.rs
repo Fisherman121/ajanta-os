@@ -73,9 +73,9 @@ pub fn command(w: &[alloc::string::String], o: &mut String, cwd: &str) -> Result
         "read" => super::reader::open(arg(1).map(String::from)),
         "open" => {
             let name = arg(1).ok_or("usage: open <app>")?;
-            let app = super::APPS.iter().find(|a| a.name.eq_ignore_ascii_case(name))
+            let i = super::APPS.iter().position(|a| a.name.eq_ignore_ascii_case(name))
                 .ok_or_else(|| format!("no app called {}", name))?;
-            (app.launch)();
+            super::start(i);
         }
         "reboot" => crate::arch::reboot(),
         "crash" => {

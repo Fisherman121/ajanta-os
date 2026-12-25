@@ -86,7 +86,7 @@ fn press(st: &mut State, x: i32, y: i32, right: bool) {
         mark_dirty();
         if let Some(i) = desktop::menu_item_at(x, y) {
             if i < crate::apps::APPS.len() {
-                (crate::apps::APPS[i].launch)();
+                crate::apps::start(i);
             } else {
                 crate::arch::reboot();
             }
@@ -131,7 +131,7 @@ fn press(st: &mut State, x: i32, y: i32, right: bool) {
     drop(wm);
     if !right {
         if let Some(i) = desktop::icon_at(x, y) {
-            (crate::apps::APPS[i].launch)();
+            crate::apps::start(i);
         }
     }
 }
@@ -203,7 +203,7 @@ pub fn run() {
                     Key::Enter => {
                         st.menu = false;
                         if cur < crate::apps::APPS.len() {
-                            (crate::apps::APPS[cur].launch)();
+                            crate::apps::start(cur);
                         } else {
                             crate::arch::reboot();
                         }
