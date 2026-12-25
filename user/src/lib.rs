@@ -206,6 +206,18 @@ extern "C" fn sig_entry(saved: u32) -> ! {
     unreachable!("sigreturn came back")
 }
 
+/// Maps the shared memory region `name` (created with `size` bytes if
+/// it is new). Every process that opens the same name sees the same
+/// bytes at the same address.
+pub fn shm_open(name: &str, size: usize) -> Option<&'static mut [u8]> {
+    let addr = syscall(29, name.as_ptr() as u32, name.len() as u32, size as u32, 0);
+    if addr <= 0 {
+        return None;
+    }
+    let len = size.div_ceil(4096) * 4096;
+    Some(unsafe { core::slice::from_raw_parts_mut(addr as u32 as *mut u8, len) })
+}
+
 /// Sleeps while `word` holds `expected`.
 pub fn futex_wait(word: &core::sync::atomic::AtomicU32, expected: u32) {
     syscall(25, word as *const _ as u32, expected, 0, 0);
