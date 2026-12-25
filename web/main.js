@@ -25,6 +25,18 @@ async function idb(mode, fn) {
   });
 }
 
+/// FNV-1a over the file system as shipped, to tell releases apart.
+function fingerprint(bytes) {
+  const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 2);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < words.length; i++) {
+    h = Math.imul(h ^ words[i], 0x01000193);
+  }
+  return h >>> 0;
+}
+
+let base = 0;
+
 async function loadImage() {
   // "no-cache" still uses the browser's copy, but only after asking the
   // server whether it changed, so a new release boots straight away.
@@ -32,12 +44,18 @@ async function loadImage() {
   const stream = res.body.pipeThrough(new DecompressionStream("gzip"));
   const image = new Uint8Array(await new Response(stream).arrayBuffer());
   // Bootloader and kernel always come from the fresh image; the file
-  // system comes from the saved copy if there is one.
+  // system comes from the saved copy if there is one, and if it was saved
+  // from this same release. A saved disk from an older release would hide
+  // the programs and files the new one adds, so that one is dropped.
+  base = fingerprint(image.subarray(FS_OFFSET));
   try {
     const saved = await idb("readonly", (s) => s.get("fs"));
-    if (saved && saved.byteLength === image.length - FS_OFFSET) {
+    const from = await idb("readonly", (s) => s.get("base"));
+    if (saved && saved.byteLength === image.length - FS_OFFSET && from === base) {
       image.set(new Uint8Array(saved), FS_OFFSET);
       status.textContent = "Restored your saved files";
+    } else if (saved) {
+      status.textContent = "Ajanta was updated, so this is a fresh disk";
     }
   } catch (e) {
     console.warn("no saved disk", e);
@@ -53,6 +71,7 @@ function scheduleSave(image) {
   saveTimer = setTimeout(async () => {
     try {
       await idb("readwrite", (s) => s.put(image.slice(FS_OFFSET).buffer, "fs"));
+      await idb("readwrite", (s) => s.put(base, "base"));
       status.textContent = "Saved to this browser";
     } catch (e) {
       status.textContent = "Could not save files in this browser";
