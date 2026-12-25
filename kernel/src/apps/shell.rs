@@ -9,6 +9,8 @@ use core::fmt::Write;
 
 pub enum Outcome {
     Text(String),
+    /// A user program was started; the terminal shows its output.
+    Program(u32, crate::task::PipeRef),
     Clear,
     Exit,
 }
@@ -50,6 +52,12 @@ fn size_str(n: u32) -> String {
     if n >= 1024 { format!("{}.{}K", n / 1024, n % 1024 * 10 / 1024) } else { format!("{}", n) }
 }
 
+const BUILTINS: &[&str] = &[
+    "help", "pwd", "cd", "ls", "cat", "echo", "touch", "mkdir", "rm", "mv", "cp", "hexdump", "head", "wc",
+    "grep", "sort", "edit", "history", "ps", "kill", "spin", "mem", "df", "uptime", "date", "uname", "lspci",
+    "dmesg", "open", "reboot", "clear", "exit",
+];
+
 const HELP: &str = "\
 Files:    ls [-l] [dir]  cd [dir]  pwd  cat <file>  touch <file>  mkdir <dir>
           rm <path>  mv <from> <to>  cp <from> <to>  hexdump <file>  df
@@ -57,6 +65,8 @@ Text:     echo <text>  head [-n N]  wc  grep <word>  sort
 System:   ps  kill <id>  mem  uptime  date  uname  lspci  dmesg  spin
 Desktop:  open <app>  edit <file>  clear  history  reboot  exit
 Pipes:    ls | grep txt | wc        Redirect:  echo hi > note.txt   >> appends
+Programs: ls /bin, then run one by name: hello  primes  motd  fault
+          They run in ring 3 with their own memory. Ctrl+C stops one.
 ";
 
 impl Shell {
@@ -83,6 +93,17 @@ impl Shell {
             "clear" => return Outcome::Clear,
             "exit" => return Outcome::Exit,
             _ => {}
+        }
+        // A program from /bin (or a path) runs as its own user process.
+        let first = words(line).into_iter().next().unwrap_or_default();
+        if !line.contains('|') && !line.contains('>') {
+            let candidate = if first.contains('/') { self.path(&first) } else { alloc::format!("/bin/{}", first) };
+            if !BUILTINS.contains(&first.as_str()) && fs::exists(&candidate) && !fs::is_dir(&candidate) {
+                return match crate::process::spawn(&candidate) {
+                    Ok((id, pipe)) => Outcome::Program(id, pipe),
+                    Err(e) => Outcome::Text(format!("{}: {}\n", first, e)),
+                };
+            }
         }
         let (cmdline, redirect) = match (line.find(">>"), line.find('>')) {
             (Some(i), _) => (&line[..i], Some((line[i + 2..].trim(), true))),

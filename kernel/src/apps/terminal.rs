@@ -84,7 +84,40 @@ pub fn run() {
     t.print(&motd);
     t.print("\n");
     let mut blink = 0u32;
+    // A running user program: its task id, output pipe and how much of
+    // the output has been shown.
+    let mut running: Option<(u32, crate::task::PipeRef, usize)> = None;
     loop {
+        if let Some((id, pipe, shown)) = running.as_mut() {
+            // Check for exit before reading, so the last output is not lost.
+            let alive = crate::task::exists(*id);
+            let (new, exit) = {
+                let p = pipe.lock();
+                (String::from(&p.text[*shown..]), p.exit)
+            };
+            *shown += new.len();
+            t.print(&new);
+            if !alive {
+                if !t.lines.last().map(|l| l.is_empty()).unwrap_or(true) {
+                    t.print("\n");
+                }
+                match exit {
+                    Some(0) => {}
+                    Some(code) => t.print(&alloc::format!("[exit status {}]\n", code)),
+                    None => t.print("[stopped]\n"),
+                }
+                running = None;
+            } else {
+                win.draw(|c| t.draw(c, "", false));
+                if let Some(Event::Key(k)) = win.wait(50) {
+                    if k.ctrl && k.key == Key::Char(b'c') {
+                        crate::task::kill(*id);
+                        t.print("^C\n");
+                    }
+                }
+                continue;
+            }
+        }
         let prompt = sh.prompt();
         win.draw(|c| t.draw(c, &prompt, blink % 2 == 0));
         let Some(ev) = win.wait(500) else { blink += 1; continue };
@@ -125,6 +158,7 @@ pub fn run() {
                         win.draw(|c| t.draw(c, "", false));
                         match sh.run(&line) {
                             Outcome::Text(s) => t.print(&s),
+                            Outcome::Program(id, pipe) => running = Some((id, pipe, 0)),
                             Outcome::Clear => t.lines.clear(),
                             Outcome::Exit => return,
                         }

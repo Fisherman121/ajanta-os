@@ -9,8 +9,12 @@ pub fn command(w: &[alloc::string::String], o: &mut String) -> Result<(), String
         "ps" => {
             let _ = writeln!(o, "  ID  STATE     CPU(s)  NAME");
             for t in crate::task::list() {
-                let _ = writeln!(o, "{:4}  {:<8}  {:>6}  {}", t.id, format!("{:?}", t.state).to_lowercase(),
-                                 t.cpu_ticks / crate::time::HZ, t.name);
+                let ring = match crate::task::user_pages(t.id) {
+                    Some(n) => format!("  (ring 3, {} pages)", n),
+                    None => String::new(),
+                };
+                let _ = writeln!(o, "{:4}  {:<8}  {:>6}  {}{}", t.id, format!("{:?}", t.state).to_lowercase(),
+                                 t.cpu_ticks / crate::time::HZ, t.name, ring);
             }
         }
         "kill" => {

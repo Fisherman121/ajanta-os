@@ -6,7 +6,15 @@
 //! slice. Switching itself is `switch_context` in isr.asm.
 use crate::mm::{frame, paging, PAGE, STACKS_BASE};
 use crate::sync::IrqLock;
-use alloc::{boxed::Box, string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
+use crate::mm::paging::AddressSpace;
+
+/// Output of a user program, read by the terminal that started it.
+pub struct Pipe {
+    pub text: String,
+    pub exit: Option<i32>,
+}
+pub type PipeRef = Arc<IrqLock<Pipe>>;
 
 const SLOT: usize = 64 * 1024; // guard page + 60 KiB stack
 const MAX_TASKS: usize = 64;
@@ -32,6 +40,10 @@ struct Task {
     /// Yielding mutexes held; a kill waits until this drops to zero.
     locks: u32,
     kill_pending: bool,
+    /// Set for user programs: their page directory and output.
+    space: Option<AddressSpace>,
+    pipe: Option<PipeRef>,
+    kstack_top: u32,
 }
 
 struct Scheduler {
@@ -62,6 +74,7 @@ pub fn init() {
     let mut s = SCHED.lock();
     s.tasks.push(Box::new(Task {
         id: 0, name: "idle".into(), state: State::Running, esp: 0, slot: None, wake_at: 0, cpu_ticks: 0, locks: 0, kill_pending: false,
+        space: None, pipe: None, kstack_top: 0,
     }));
     kprintln!("[ ok ] scheduler: round robin, {} ms slices", SLICE_TICKS * 10);
 }
@@ -77,6 +90,10 @@ extern "C" fn task_start(entry: *mut Entry) -> ! {
 
 /// Starts `f` as a new task and returns its id.
 pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> u32 {
+    spawn_with_pipe(name, None, f)
+}
+
+pub fn spawn_with_pipe(name: &str, pipe: Option<PipeRef>, f: impl FnOnce() + Send + 'static) -> u32 {
     let entry: *mut Entry = Box::into_raw(Box::new(Box::new(f)));
     let mut s = SCHED.lock();
     let slot = s.slots.iter().position(|u| !u).expect("too many tasks");
@@ -101,7 +118,7 @@ pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> u32 {
     s.next_id += 1;
     s.tasks.push(Box::new(Task {
         id, name: name.into(), state: State::Ready, esp, slot: Some(slot), wake_at: 0, cpu_ticks: 0,
-        locks: 0, kill_pending: false,
+        locks: 0, kill_pending: false, space: None, pipe, kstack_top: (base + SLOT) as u32,
     }));
     id
 }
@@ -134,6 +151,13 @@ pub fn schedule() {
             }
             s.tasks[pick].state = State::Running;
             s.current = pick;
+            // Load the next task's address space and tell the CPU which
+            // kernel stack to use if it is interrupted in user mode.
+            match &s.tasks[pick].space {
+                Some(space) => space.activate(),
+                None => crate::mm::paging::activate_kernel(),
+            }
+            crate::arch::gdt::set_kernel_stack(s.tasks[pick].kstack_top);
             let save = &mut s.tasks[cur].esp as *mut u32;
             Some((save, s.tasks[pick].esp))
         }
@@ -289,9 +313,42 @@ pub fn list() -> Vec<Info> {
         .collect()
 }
 
+/// Gives the current task a user address space and switches to it.
+pub fn set_space(space: AddressSpace) {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    space.activate();
+    s.tasks[cur].space = Some(space);
+}
+
+/// Runs `f` with the current task's address space.
+pub fn with_space<R>(f: impl FnOnce(&AddressSpace) -> R) -> Option<R> {
+    let s = SCHED.lock();
+    s.tasks[s.current].space.as_ref().map(f)
+}
+
+pub fn current_pipe() -> Option<PipeRef> {
+    let s = SCHED.lock();
+    s.tasks[s.current].pipe.clone()
+}
+
+/// Pages mapped in a task's user address space, if it has one.
+pub fn user_pages(id: u32) -> Option<usize> {
+    let s = SCHED.lock();
+    s.tasks.iter().find(|t| t.id == id).and_then(|t| t.space.as_ref().map(|a| a.pages()))
+}
+
 /// A CPU exception in a task ends that task instead of the whole system.
-pub fn fault(name: &str, eip: u32, addr: u32) {
+pub fn fault(name: &str, eip: u32, addr: u32, user: bool) {
     let id = current_id();
+    if user {
+        if let Some(p) = current_pipe() {
+            let msg = alloc::format!("\n{} at {:#010x} (address {:#010x}): program stopped\n", name, eip, addr);
+            p.lock().text.push_str(&msg);
+        }
+        kprintln!("user task {} stopped: {} at {:#010x}", id, name, eip);
+        exit();
+    }
     if id == 0 {
         panic!("{} in the kernel at {:#010x} (address {:#010x})", name, eip, addr);
     }

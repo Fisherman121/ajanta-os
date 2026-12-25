@@ -11,5 +11,6 @@ with the questions an interviewer is likely to ask about that part.
 6. [AjFS, the file system](06-filesystem.md)
 7. [The window system](07-gui.md)
 8. [Running in the browser](08-browser.md)
+9. [User programs and system calls](09-user-mode.md)
 
 The same files are on the OS's disk under `/docs`.

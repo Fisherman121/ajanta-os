@@ -16,6 +16,7 @@ mod libc;
 mod mm;
 mod serial;
 mod keyboard;
+mod process;
 mod sync;
 mod syscall;
 mod task;
