@@ -241,3 +241,76 @@ pub fn lazy_fault(addr: usize) -> bool {
     })
     .unwrap_or(false)
 }
+
+/// Starts a thread: a new task in the caller's own address space, running
+/// `entry(arg)` on the stack that ends at `stack`. It shares memory with
+/// the caller and gets a copy of its open files. Returns the thread's id;
+/// `wait` on it to join.
+pub fn thread(entry: u32, arg: u32, stack: u32) -> i32 {
+    let ok = |v: u32| (USER_BASE..USER_END).contains(&(v as usize));
+    if !ok(entry) || !ok(stack.wrapping_sub(8)) || !ok(stack) {
+        return -14; // EFAULT
+    }
+    let Some(space) = crate::task::current_space() else { return -22 };
+    let fds = crate::task::with_fds(|t| t.clone()).unwrap_or_default();
+    let name = crate::task::current_name();
+    crate::task::spawn_with_pipe(&name, crate::task::current_pipe(), move || {
+        crate::task::share_space(space);
+        crate::task::with_fds(|t| *t = fds);
+        // The entry point sees a normal call: a return address (none, the
+        // thread must exit) and its one argument above it.
+        let sp = (stack & !15) - 8;
+        unsafe {
+            core::ptr::write_volatile(sp as *mut u32, 0);
+            core::ptr::write_volatile((sp + 4) as *mut u32, arg);
+            enter_user(entry, sp)
+        }
+    }) as i32
+}
+
+/// Tasks sleeping in futex_wait: (address space, address, task).
+static WAITERS: IrqLock<Vec<(usize, u32, u32)>> = IrqLock::new(Vec::new());
+
+/// Sleeps while the u32 at `addr` still holds `expected`; returns -11
+/// (EAGAIN) at once if it does not. Checking the value and going to sleep
+/// happen with interrupts off, so a wake cannot slip in between: the race
+/// a lock built on this must not lose.
+pub fn futex_wait(addr: u32, expected: u32) -> i32 {
+    if addr & 3 != 0 || !(USER_BASE..USER_END - 4).contains(&(addr as usize)) {
+        return -14;
+    }
+    let Some(key) = crate::task::with_space(|a| a.key()) else { return -22 };
+    let flags = crate::arch::irq_save();
+    let now = unsafe { core::ptr::read_volatile(addr as *const u32) };
+    if now != expected {
+        crate::arch::irq_restore(flags);
+        return -11;
+    }
+    WAITERS.lock().push((key, addr, crate::task::current_id()));
+    crate::task::block();
+    crate::arch::irq_restore(flags);
+    0
+}
+
+/// Wakes up to `n` tasks waiting on `addr` in this address space.
+pub fn futex_wake(addr: u32, n: u32) -> i32 {
+    let Some(key) = crate::task::with_space(|a| a.key()) else { return -22 };
+    let woken: Vec<u32> = {
+        let mut w = WAITERS.lock();
+        let mut out = Vec::new();
+        w.retain(|&(k, a, id)| {
+            if k == key && a == addr && (out.len() as u32) < n && crate::task::exists(id) {
+                out.push(id);
+                false
+            } else {
+                // Drop waiters that have ended meanwhile, keep the rest.
+                crate::task::exists(id)
+            }
+        });
+        out
+    };
+    for &id in &woken {
+        crate::task::wake(id);
+    }
+    woken.len() as i32
+}
