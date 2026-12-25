@@ -71,7 +71,9 @@ pub fn run() {
         note.clear();
         let open = |cwd: &mut String, e: &fs::Entry| -> bool {
             let p = fs::path::resolve(cwd, &e.name);
-            if e.is_dir { *cwd = p; true } else { super::editor::open(Some(p)); false }
+            if e.is_dir { *cwd = p; true }
+            else if p.ends_with(".ppm") { super::paint::open(Some(p)); false }
+            else { super::editor::open(Some(p)); false }
         };
         match ev {
             Event::Close => return,
