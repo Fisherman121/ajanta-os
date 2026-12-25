@@ -80,3 +80,10 @@ pub fn cpu_vendor() -> [u8; 12] {
     v[8..12].copy_from_slice(&r.ecx.to_le_bytes());
     v
 }
+
+/// Time stamp counter, used to seed random numbers.
+pub fn rdtsc() -> u64 {
+    let (lo, hi): (u32, u32);
+    unsafe { core::arch::asm!("rdtsc", out("eax") lo, out("edx") hi, options(nomem, nostack)) };
+    (hi as u64) << 32 | lo as u64
+}
