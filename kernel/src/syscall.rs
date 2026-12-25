@@ -34,6 +34,7 @@ pub const FUTEX_WAIT: u32 = 25;
 pub const FUTEX_WAKE: u32 = 26;
 pub const SIGNAL: u32 = 27;
 pub const SIGRETURN: u32 = 28;
+pub const SHM_OPEN: u32 = 29;
 
 /// Windows opened by user programs, by owning task. The compositor drops
 /// a window when its task ends; the handle here is dropped on the next open.
@@ -223,6 +224,10 @@ pub fn dispatch(f: &mut Frame) {
             0 => crate::task::set_sig_handler(0) as i32,
             _ if user_range(a, 1).is_some() => crate::task::set_sig_handler(a) as i32,
             _ => EFAULT,
+        },
+        SHM_OPEN => match user_range(a, b).and_then(|(p, n)| core::str::from_utf8(unsafe { core::slice::from_raw_parts(p, n) }).ok()) {
+            Some(name) => crate::process::shm_open(name, c as usize),
+            None => EFAULT,
         },
         FORK => crate::process::fork(f),
         EXEC => match (user_range(a, b), user_range(c, f.esi)) {
