@@ -62,6 +62,10 @@ struct Task {
     /// Yielding mutexes held; a kill waits until this drops to zero.
     locks: u32,
     kill_pending: bool,
+    /// User address of the program's interrupt handler, 0 for none.
+    sig_handler: u32,
+    /// An interrupt (Ctrl+C) that the handler has not been run for yet.
+    sig_pending: bool,
     /// Set for user programs: their page directory and output.
     space: Option<Arc<AddressSpace>>,
     pipe: Option<PipeRef>,
@@ -97,7 +101,7 @@ extern "C" {
 pub fn init() {
     let mut s = SCHED.lock();
     s.tasks.push(Box::new(Task {
-        id: 0, name: "idle".into(), state: State::Running, esp: 0, slot: None, wake_at: 0, cpu_ticks: 0, locks: 0, kill_pending: false,
+        id: 0, name: "idle".into(), state: State::Running, esp: 0, slot: None, wake_at: 0, cpu_ticks: 0, locks: 0, kill_pending: false, sig_handler: 0, sig_pending: false,
         space: None, pipe: None, fds: Vec::new(), kstack_top: 0,
     }));
     kprintln!("[ ok ] scheduler: round robin, {} ms slices", SLICE_TICKS * 10);
@@ -147,7 +151,7 @@ pub fn spawn_with_pipe(name: &str, pipe: Option<PipeRef>, f: impl FnOnce() + Sen
     s.next_id += 1;
     s.tasks.push(Box::new(Task {
         id, name: name.into(), state: State::Ready, esp, slot: Some(slot), wake_at: 0, cpu_ticks: 0,
-        locks: 0, kill_pending: false, space: None, pipe, fds: Vec::new(), kstack_top: (base + SLOT) as u32,
+        locks: 0, kill_pending: false, sig_handler: 0, sig_pending: false, space: None, pipe, fds: Vec::new(), kstack_top: (base + SLOT) as u32,
     }));
     id
 }
@@ -331,6 +335,49 @@ pub fn kill(id: u32) -> bool {
         Some(t) if t.locks > 0 => { t.kill_pending = true; true }
         Some(t) => { t.state = State::Dead; true }
         None => false,
+    }
+}
+
+/// Ctrl+C for task `id`: runs its handler if it installed one, and ends
+/// it otherwise. A sleeping task is woken so it sees the signal.
+pub fn interrupt(id: u32) -> bool {
+    {
+        let mut s = SCHED.lock();
+        if let Some(t) = s.tasks.iter_mut().find(|t| t.id == id && t.state != State::Dead) {
+            if t.sig_handler != 0 {
+                t.sig_pending = true;
+                if t.state == State::Sleeping || t.state == State::Blocked {
+                    t.state = State::Ready;
+                }
+                return true;
+            }
+        }
+    }
+    kill(id)
+}
+
+/// Installs the current task's interrupt handler, returning the old one.
+pub fn set_sig_handler(addr: u32) -> u32 {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    core::mem::replace(&mut s.tasks[cur].sig_handler, addr)
+}
+
+pub fn signal_pending() -> bool {
+    let s = SCHED.lock();
+    s.tasks[s.current].sig_pending
+}
+
+/// Takes the current task's pending signal: the handler to run, if any.
+pub fn take_signal() -> Option<u32> {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    let t = &mut s.tasks[cur];
+    if t.sig_pending && t.sig_handler != 0 {
+        t.sig_pending = false;
+        Some(t.sig_handler)
+    } else {
+        None
     }
 }
 
