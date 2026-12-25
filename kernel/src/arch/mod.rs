@@ -60,3 +60,23 @@ pub fn halt_forever() -> ! {
 pub mod gdt;
 pub mod idt;
 pub mod pic;
+
+/// Resets the machine through the keyboard controller.
+pub fn reboot() -> ! {
+    cli();
+    unsafe {
+        while inb(0x64) & 2 != 0 {}
+        outb(0x64, 0xFE);
+    }
+    halt_forever()
+}
+
+/// CPU vendor string from CPUID leaf 0.
+pub fn cpu_vendor() -> [u8; 12] {
+    let r = unsafe { core::arch::x86::__cpuid(0) };
+    let mut v = [0u8; 12];
+    v[0..4].copy_from_slice(&r.ebx.to_le_bytes());
+    v[4..8].copy_from_slice(&r.edx.to_le_bytes());
+    v[8..12].copy_from_slice(&r.ecx.to_le_bytes());
+    v
+}

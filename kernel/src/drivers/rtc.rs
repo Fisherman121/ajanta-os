@@ -86,3 +86,25 @@ impl DateTime {
         }
     }
 }
+
+/// Minutes east of UTC. The web page writes the visitor's offset into the
+/// MBR (offset 0x1B8) before boot; the kernel reads it once at start.
+static mut UTC_OFFSET_MIN: i32 = 0;
+
+pub fn load_utc_offset() {
+    let mut mbr = [0u8; 512];
+    if super::ata::read(0, &mut mbr).is_ok() {
+        let v = i16::from_le_bytes([mbr[0x1B8], mbr[0x1B9]]) as i32;
+        if (-14 * 60..=14 * 60).contains(&v) {
+            unsafe { UTC_OFFSET_MIN = v };
+        }
+    }
+}
+
+pub fn utc_offset_min() -> i32 {
+    unsafe { UTC_OFFSET_MIN }
+}
+
+pub fn local_now() -> DateTime {
+    DateTime::from_unix((now().to_unix() as i64 + utc_offset_min() as i64 * 60) as u32)
+}
