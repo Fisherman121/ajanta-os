@@ -32,6 +32,8 @@ pub const DUP2: u32 = 23;
 pub const THREAD: u32 = 24;
 pub const FUTEX_WAIT: u32 = 25;
 pub const FUTEX_WAKE: u32 = 26;
+pub const SIGNAL: u32 = 27;
+pub const SIGRETURN: u32 = 28;
 
 /// Windows opened by user programs, by owning task. The compositor drops
 /// a window when its task ends; the handle here is dropped on the next open.
@@ -158,6 +160,13 @@ pub fn dispatch(f: &mut Frame) {
     // while (file reads, sleeping), so let the timer keep preempting it.
     crate::arch::sti();
     let (a, b, c) = (f.ebx, f.ecx, f.edx);
+    if f.eax == SIGRETURN {
+        // Restores every register, so it must not write a result to EAX.
+        if !crate::process::sigreturn(f, a) {
+            f.eax = EFAULT as u32;
+        }
+        return;
+    }
     let r: i32 = match f.eax {
         EXIT => {
             crate::fd::close_all();
@@ -210,6 +219,11 @@ pub fn dispatch(f: &mut Frame) {
         THREAD => crate::process::thread(a, b, c),
         FUTEX_WAIT => crate::process::futex_wait(a, b),
         FUTEX_WAKE => crate::process::futex_wake(a, b),
+        SIGNAL => match a {
+            0 => crate::task::set_sig_handler(0) as i32,
+            _ if user_range(a, 1).is_some() => crate::task::set_sig_handler(a) as i32,
+            _ => EFAULT,
+        },
         FORK => crate::process::fork(f),
         EXEC => match (user_range(a, b), user_range(c, f.esi)) {
             (Some((pp, pn)), Some((ap, an))) => {

@@ -314,3 +314,48 @@ pub fn futex_wake(addr: u32, n: u32) -> i32 {
     }
     woken.len() as i32
 }
+
+/// Before returning to ring 3, runs the program's interrupt handler if a
+/// Ctrl+C is pending. The interrupted state is saved on the user stack and
+/// the frame is pointed at the handler, whose one argument is the address
+/// of that saved state; the handler hands it back through `sigreturn`.
+pub fn deliver_signal(f: &mut Frame) {
+    if f.cs & 3 != 3 {
+        return;
+    }
+    let Some(handler) = crate::task::take_signal() else { return };
+    let uf = unsafe { &mut *(f as *mut Frame as *mut UserFrame) };
+    let size = core::mem::size_of::<UserFrame>() as u32;
+    let saved = (uf.esp - size) & !15;
+    let sp = saved - 8;
+    if (sp as usize) < USER_END - STACK_MAX {
+        return; // no room on the stack: drop it
+    }
+    unsafe {
+        core::ptr::write_volatile(saved as *mut UserFrame, *uf);
+        core::ptr::write_volatile(sp as *mut u32, 0); // no return address
+        core::ptr::write_volatile((sp + 4) as *mut u32, saved);
+    }
+    uf.regs.eip = handler;
+    uf.esp = sp;
+}
+
+/// Puts back the state `deliver_signal` saved at `saved`. Only the parts a
+/// program may change are taken from user memory: the code and stack
+/// segments stay ring 3 and only the arithmetic flags of EFLAGS change.
+pub fn sigreturn(f: &mut Frame, saved: u32) -> bool {
+    let size = core::mem::size_of::<UserFrame>();
+    if !(USER_BASE..USER_END - size).contains(&(saved as usize)) {
+        return false;
+    }
+    let old = unsafe { core::ptr::read_volatile(saved as *const UserFrame) };
+    let uf = unsafe { &mut *(f as *mut Frame as *mut UserFrame) };
+    let (cs, ss, ds, es, fs, gs) = (uf.regs.cs, uf.ss, uf.regs.ds, uf.regs.es, uf.regs.fs, uf.regs.gs);
+    let keep = uf.regs.eflags & !0xCD5;
+    *uf = old;
+    uf.regs.cs = cs;
+    uf.ss = ss;
+    (uf.regs.ds, uf.regs.es, uf.regs.fs, uf.regs.gs) = (ds, es, fs, gs);
+    uf.regs.eflags = keep | (old.regs.eflags & 0xCD5);
+    true
+}
