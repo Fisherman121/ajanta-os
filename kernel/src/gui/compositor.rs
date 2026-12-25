@@ -61,7 +61,7 @@ fn compose(scene: &mut Canvas, bg: &Canvas, st: &State) {
     scene.blit(bg, 0, 0);
     let wm = WM.lock();
     let top = wm.top_id();
-    for w in &wm.windows {
+    for w in wm.windows.iter().filter(|w| !w.hidden) {
         draw_window(scene, w, Some(w.id) == top);
     }
     desktop::draw_taskbar(scene, &wm, st.menu);
@@ -102,12 +102,14 @@ fn press(st: &mut State, x: i32, y: i32, right: bool) {
             st.menu = true;
             st.menu_hover = None;
         } else if let Some((id, _, _)) = desktop::tabs(&wm).into_iter().find(|&(_, tx, tw)| x >= tx && x < tx + tw) {
-            wm.raise(id);
+            // Clicking the focused window's tab minimises it; any other tab
+            // brings that window to the front.
+            if wm.top_id() == Some(id) { wm.minimise(id) } else { wm.raise(id) }
         }
         mark_dirty();
         return;
     }
-    if let Some(i) = wm.windows.iter().rposition(|w| frame_hit(w, x, y)) {
+    if let Some(i) = wm.windows.iter().rposition(|w| !w.hidden && frame_hit(w, x, y)) {
         let id = wm.windows[i].id;
         let (wx, wy) = (wm.windows[i].x, wm.windows[i].y);
         let ww = wm.windows[i].canvas.lock().w;
@@ -188,6 +190,11 @@ pub fn run() {
                 continue;
             }
             let mut wm = WM.lock();
+            if k.alt && k.key == crate::keyboard::Key::Tab {
+                wm.cycle();
+                mark_dirty();
+                continue;
+            }
             if let Some(id) = wm.top_id() {
                 wm.send(id, Event::Key(k));
             }

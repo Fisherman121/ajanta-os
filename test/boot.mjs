@@ -98,6 +98,14 @@ async function runActions() {
                 await sleep(120);
                 emu.bus.send("mouse-click", [false, false, false]);
             }
+        } else if (op === "down" || op === "drag") {
+            const [x, y] = arg.split(",").map(Number);
+            emu.bus.send("mouse-absolute", [x, y, 800, 600]);
+            if (op === "down") emu.bus.send("mouse-click", [true, false, false]);
+            await sleep(40);
+            continue;
+        } else if (op === "up") {
+            emu.bus.send("mouse-click", [false, false, false]);
         } else if (op === "type") {
             emu.keyboard_send_text(arg.replace(/\\n/g, "\n"));
         } else if (op === "key") {

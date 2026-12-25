@@ -78,6 +78,48 @@ impl Shell {
         path::resolve(&self.cwd, p)
     }
 
+    /// Tab completion for the last word of `input`: commands and programs
+    /// for the first word, paths after that. Returns the new input and,
+    /// when several names fit, the list to show.
+    pub fn complete(&self, input: &str) -> (String, Option<String>) {
+        let start = input.rfind(' ').map(|i| i + 1).unwrap_or(0);
+        let word = &input[start..];
+        let mut names: Vec<String> = Vec::new();
+        let (dir_part, prefix) = match word.rfind('/') {
+            Some(i) => (&word[..=i], &word[i + 1..]),
+            None => ("", word),
+        };
+        if start == 0 && dir_part.is_empty() {
+            names.extend(BUILTINS.iter().map(|s| String::from(*s)));
+            if let Ok(bin) = fs::list("/bin") {
+                names.extend(bin.into_iter().map(|e| e.name));
+            }
+        } else if let Ok(entries) = fs::list(&self.path(if dir_part.is_empty() { "." } else { dir_part })) {
+            names.extend(entries.into_iter().map(|e| if e.is_dir { e.name + "/" } else { e.name }));
+        }
+        let mut hits: Vec<String> = names.into_iter().filter(|n| n.starts_with(prefix)).collect();
+        hits.sort();
+        hits.dedup();
+        if hits.is_empty() {
+            return (input.into(), None);
+        }
+        // Extend to the longest prefix all matches share.
+        let mut common = hits[0].clone();
+        for h in &hits[1..] {
+            while !h.starts_with(&common) {
+                common.pop();
+            }
+        }
+        let mut out = String::from(&input[..start]);
+        out.push_str(dir_part);
+        out.push_str(&common);
+        if hits.len() == 1 && !common.ends_with('/') {
+            out.push(' ');
+        }
+        let list = (hits.len() > 1).then(|| hits.join("  ") + "\n");
+        (out, list)
+    }
+
     pub fn prompt(&self) -> String {
         let shown = self.cwd.strip_prefix("/home/guest").map(|r| format!("~{}", r)).unwrap_or(self.cwd.clone());
         format!("guest@ajanta {}$ ", shown)

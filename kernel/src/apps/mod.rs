@@ -4,6 +4,7 @@ pub mod editor;
 pub mod files;
 pub mod mines;
 pub mod monitor;
+pub mod paint;
 pub mod shell;
 pub mod sysinfo;
 pub mod terminal;
@@ -20,6 +21,7 @@ pub static APPS: &[App] = &[
     App { name: "Terminal", icon: &icons::TERMINAL, launch: || { crate::task::spawn("terminal", terminal::run); } },
     App { name: "Files", icon: &icons::FOLDER, launch: || { crate::task::spawn("files", files::run); } },
     App { name: "Editor", icon: &icons::EDITOR, launch: || editor::open(None) },
+    App { name: "Paint", icon: &icons::PAINT, launch: || paint::open(None) },
     App { name: "Monitor", icon: &icons::MONITOR, launch: || { crate::task::spawn("monitor", monitor::run); } },
     App { name: "Mines", icon: &icons::MINES, launch: || { crate::task::spawn("mines", mines::run); } },
     App { name: "About", icon: &icons::INFO, launch: || { crate::task::spawn("about", about::run); } },

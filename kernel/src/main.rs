@@ -93,12 +93,14 @@ fn scheduler_selftest() {
 
 fn fs_selftest() {
     let motd = fs::read_to_string("/etc/motd").unwrap_or_default();
-    let big: alloc::vec::Vec<u8> = (0..40_000u32).map(|i| (i % 251) as u8).collect();
+    let big: alloc::vec::Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let before = fs::usage().0;
     fs::write("/tmp-selftest", &big).expect("write");
     let back = fs::read("/tmp-selftest").expect("read");
     fs::remove("/tmp-selftest").expect("remove");
     assert!(back == big, "fs readback mismatch");
-    kprintln!("[ ok ] fs: read /etc/motd ({} bytes), 40 KB write and readback match", motd.len());
+    assert_eq!(before, fs::usage().0, "fs leaked blocks");
+    kprintln!("[ ok ] fs: read /etc/motd ({} bytes), 300 KB write and readback match (double indirect)", motd.len());
 }
 
 fn heap_selftest() {

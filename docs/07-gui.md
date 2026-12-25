@@ -11,9 +11,9 @@ Files: `kernel/src/gui/`, `kernel/src/apps/`
 
 ## Input routing
 
-- Keys go to the top window.
+- Keys go to the focused window (the topmost one that is not minimised). Alt+Tab sends it to the back.
 - A press on a title bar starts a drag; on the close box it sends `Close`; inside a window it raises the window, sends `Down` with window-relative coordinates and **captures** the pointer, so the drag and release go to the same window even if the pointer leaves it.
-- Presses on the desktop open apps; presses on the taskbar raise windows or open the start menu.
+- Presses on the desktop open apps. On the taskbar, a press on the focused window's tab minimises it and a press on any other tab brings that window back; the Ajanta button opens the start menu.
 
 Queuing an event wakes the owner task, so an idle app costs nothing until something happens.
 
@@ -37,9 +37,10 @@ One fixed nine-colour palette (in `gui/mod.rs`): paper, a darker paper for the d
 
 | App | What it shows off |
 |---|---|
-| Terminal | Shell with ~30 commands, pipes and redirection (`apps/shell.rs`, `apps/sysinfo.rs`) |
+| Terminal | Shell with ~30 commands, pipes, redirection, history and Tab completion; runs ring 3 programs from `/bin` (`apps/shell.rs`, `apps/sysinfo.rs`) |
 | Files | Directory listing, create, delete, open in the editor |
 | Editor | Cursor movement, line numbers, Ctrl+S save to AjFS, unsaved-changes guard |
+| Paint | Mouse or touch strokes (Bresenham lines), eight colours, saves 421 KB PPM images |
 | Monitor | CPU graph from idle ticks, memory, heap and disk use, per-task CPU, end task |
 | Mines | 9x9 game, first click always safe, flag mode for touch screens |
 | About | CPU vendor from CPUID, memory, uptime |

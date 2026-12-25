@@ -8,13 +8,13 @@ AjFS starts at LBA 2048 and uses 1 KiB blocks.
 
 | Block | Contents |
 |---|---|
-| 0 | superblock: magic `AFJS`, version, block count, inode count |
+| 0 | superblock: magic `AFJS`, version 2, block count, inode count |
 | 1 | inode bitmap, one bit per inode |
 | 2-3 | block bitmap, one bit per block (enough for 16 MiB) |
 | 4-67 | inode table: 1024 inodes of 64 bytes |
 | 68.. | file and directory data |
 
-An inode is 64 bytes: kind (file or directory), link count, size, modification time, **12 direct block numbers and one indirect block**. The indirect block holds 256 more block numbers, so the largest file is (12 + 256) KiB = 268 KiB. Inode 1 is the root directory.
+An inode is 64 bytes: kind (file or directory), link count, size, modification time, **11 direct block numbers, one indirect block and one double indirect block**. The indirect block holds 256 more block numbers; the double indirect block holds 256 indirect blocks, for up to 11 KiB + 256 KiB + 64 MiB. The kernel caps files at 8 MiB because it reads a whole file into memory at once. Inode 1 is the root directory.
 
 A directory's data is an array of 32-byte entries: a 4-byte inode number (0 means the slot is free) and a 28-byte name. Deleting a file zeroes its entry, and new entries reuse free slots.
 
@@ -41,5 +41,5 @@ The whole file system sits behind one `Mutex`. Waiters yield instead of spinning
 ## Questions to expect
 
 - *Why bitmaps instead of a free list?* Fixed size, trivially checked, and a whole bitmap fits in one or two blocks.
-- *How would you support bigger files?* A double-indirect block (256 x 256 KiB = 64 MiB), or extents.
+- *How would you support bigger files?* The double indirect block already allows 64 MiB; beyond that a triple indirect block, or extents (start, length pairs), which also make large sequential files cheaper to describe.
 - *What would `fsck` check?* That every block referenced by an inode is marked used, every used block is referenced exactly once, and every directory entry points at a live inode.
