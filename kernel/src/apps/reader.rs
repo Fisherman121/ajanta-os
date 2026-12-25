@@ -1,6 +1,7 @@
 //! Reader: a small web browser. It fetches pages over Ajanta's own TCP/IP
 //! stack (or reads them from AjFS), turns the HTML into text blocks and
-//! wraps them to the window. Links can be clicked.
+//! wraps them to the window. Links can be clicked, and pictures (PNG and
+//! JPEG) are fetched after the text and shown in place.
 use super::html::{self, Page, Style};
 use crate::gui::canvas::{CH, CW};
 use crate::gui::ui::{self, Button, BAR};
@@ -26,18 +27,45 @@ pub fn open(url: Option<String>) {
     crate::task::spawn("reader", move || run(url.unwrap_or_else(|| String::from(HOME))));
 }
 
-/// A laid out line: segments and where each link was drawn.
+/// A laid out line: styled text, or the top of a picture (its block).
 struct Line {
     segs: Vec<(Style, String)>,
+    image: Option<usize>,
 }
 
-fn layout(page: &Page, cols: usize) -> Vec<Line> {
+impl Line {
+    fn text(segs: Vec<(Style, String)>) -> Line {
+        Line { segs, image: None }
+    }
+}
+
+const MAX_IMAGES: usize = 6;
+const IMAGE_H: usize = 220;
+
+/// Pictures by block: decoded, or why not.
+type Pictures = alloc::collections::BTreeMap<usize, Result<crate::image::Image, String>>;
+
+fn layout(page: &Page, cols: usize, pics: &Pictures) -> Vec<Line> {
     let mut out = Vec::new();
     let mut prev_indent = false;
     for (bi, b) in page.blocks.iter().enumerate() {
+        if b.image.is_some() {
+            match pics.get(&bi) {
+                Some(Ok(img)) => {
+                    let (_, h) = img.fit(cols * CW as usize, IMAGE_H);
+                    out.push(Line { segs: vec![], image: Some(bi) });
+                    for _ in 0..(h as i32 + CH - 1) / CH {
+                        out.push(Line::text(vec![]));
+                    }
+                }
+                Some(Err(e)) => out.push(Line::text(vec![(Style::Quiet, format!("[picture not shown: {}]", e))])),
+                None => out.push(Line::text(vec![(Style::Quiet, String::from("[loading picture]"))])),
+            }
+            continue;
+        }
         let heading = b.runs.iter().any(|(s, _)| *s == Style::Heading);
         if (heading && bi > 0) || (prev_indent && !b.indent) {
-            out.push(Line { segs: vec![] });
+            out.push(Line::text(vec![]));
         }
         prev_indent = b.indent;
         let width = if b.indent { cols - 2 } else { cols };
@@ -47,7 +75,7 @@ fn layout(page: &Page, cols: usize) -> Vec<Line> {
             for word in text.split(' ').filter(|w| !w.is_empty()) {
                 let wl = word.chars().count();
                 if len > 0 && len + 1 + wl > width {
-                    out.push(Line { segs: core::mem::take(&mut line) });
+                    out.push(Line::text(core::mem::take(&mut line)));
                     len = 0;
                 }
                 // The space before a word belongs to the run before it, so a
@@ -67,10 +95,10 @@ fn layout(page: &Page, cols: usize) -> Vec<Line> {
             }
         }
         if !line.is_empty() {
-            out.push(Line { segs: line });
+            out.push(Line::text(line));
         }
         if heading || !b.indent {
-            out.push(Line { segs: vec![] });
+            out.push(Line::text(vec![]));
         }
     }
     out
@@ -139,6 +167,24 @@ fn load(url: &str) -> (Page, String) {
     }
 }
 
+/// Fetches and decodes one picture of the page.
+fn picture(base: &str, src: &str) -> Result<crate::image::Image, String> {
+    let url = resolve(base, src);
+    let data = if url.starts_with('/') {
+        crate::fs::read(&url).map_err(|e| format!("{}", e))?
+    } else {
+        let (status, body) = super::netcmds::http_get(&url)?;
+        if !status.contains("200") {
+            return Err(String::from(status.trim_start_matches("HTTP/1.1 ")));
+        }
+        body
+    };
+    if data.len() > 512 << 10 {
+        return Err(String::from("too large"));
+    }
+    crate::image::decode(&data).map_err(String::from)
+}
+
 pub fn run(start: String) {
     let win = Win::new("Reader", 620, 440);
     let (w, h) = win.size();
@@ -154,14 +200,23 @@ pub fn run(start: String) {
     let mut page = html::plain("");
     let mut note = String::new();
     let mut lines: Vec<Line> = Vec::new();
+    let mut pics: Pictures = Pictures::new();
+    let mut pending: Vec<usize> = Vec::new();
     let mut top = 0usize;
     let mut reload = true;
     loop {
         if reload {
+            pics.clear();
             win.set_title("Reader - loading");
             win.draw(|c| ui::status(c, &format!("Loading {}", url)));
             (page, note) = load(&url);
-            lines = layout(&page, cols);
+            pending = page.blocks.iter().enumerate().filter(|(_, b)| b.image.is_some()).map(|(i, _)| i).collect();
+            for &i in pending.iter().skip(MAX_IMAGES) {
+                pics.insert(i, Err(String::from("only the first few pictures are loaded")));
+            }
+            pending.truncate(MAX_IMAGES);
+            pending.reverse(); // so pop takes them in page order
+            lines = layout(&page, cols, &pics);
             top = 0;
             reload = false;
             let t = if page.title.is_empty() { url.clone() } else { page.title.clone() };
@@ -171,16 +226,6 @@ pub fn run(start: String) {
         let mut hits: Vec<(usize, i32, i32, usize)> = Vec::new();
         win.draw(|c| {
             c.clear(WHITE);
-            ui::toolbar(c);
-            back.draw(c, !history.is_empty());
-            go.draw(c, true);
-            c.fill(bar_x, 4, bar_w, 23, WHITE);
-            c.rect(bar_x, 4, bar_w, 23, if editing { ACCENT } else { INK });
-            let shown = if editing { &typed } else { &url };
-            let max = ((bar_w - 12) / CW) as usize;
-            let skip = shown.chars().count().saturating_sub(max);
-            let end = draw_text(c, bar_x + 6, 8, &shown.chars().skip(skip).collect::<String>(), INK);
-            if editing { c.fill(end, 9, 2, 14, ACCENT); }
             for (row, line) in lines.iter().skip(top).take(rows).enumerate() {
                 let y = BAR + 6 + row as i32 * CH;
                 let mut x = PAD;
@@ -200,9 +245,39 @@ pub fn run(start: String) {
                     }
                 }
             }
+            // Pictures, including any whose top has scrolled off; the bars
+            // drawn after them cover what spills over.
+            for (i, line) in lines.iter().enumerate() {
+                let Some(Ok(img)) = line.image.and_then(|b| pics.get(&b)) else { continue };
+                let (dw, dh) = img.fit(cols * CW as usize, IMAGE_H);
+                let y = BAR + 6 + (i as i32 - top as i32) * CH;
+                if y + (dh as i32) < BAR || y > h {
+                    continue;
+                }
+                img.draw(c, PAD, y, dw, dh);
+            }
+            ui::toolbar(c);
+            back.draw(c, !history.is_empty());
+            go.draw(c, true);
+            c.fill(bar_x, 4, bar_w, 23, WHITE);
+            c.rect(bar_x, 4, bar_w, 23, if editing { ACCENT } else { INK });
+            let shown = if editing { &typed } else { &url };
+            let max = ((bar_w - 12) / CW) as usize;
+            let skip = shown.chars().count().saturating_sub(max);
+            let end = draw_text(c, bar_x + 6, 8, &shown.chars().skip(skip).collect::<String>(), INK);
+            if editing { c.fill(end, 9, 2, 14, ACCENT); }
             let pct = if lines.len() > rows { top * 100 / (lines.len() - rows) } else { 100 };
-            ui::status(c, &format!("{}    {} links    {}%", note, page.links.len(), pct.min(100)));
+            let loading = if pending.is_empty() { String::new() } else { format!("    loading {} picture{}", pending.len(), if pending.len() == 1 { "" } else { "s" }) };
+            ui::status(c, &format!("{}    {} links    {}%{}", note, page.links.len(), pct.min(100), loading));
         });
+        // Pictures load one at a time after the text is on screen; events
+        // that arrive meanwhile wait in the window's queue.
+        if let Some(bi) = pending.pop() {
+            let src = page.blocks[bi].image.clone().unwrap_or_default();
+            pics.insert(bi, picture(&url, &src));
+            lines = layout(&page, cols, &pics);
+            continue;
+        }
         let Some(ev) = win.wait(1000) else { continue };
         let max_top = lines.len().saturating_sub(rows);
         match ev {
