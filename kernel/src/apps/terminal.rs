@@ -75,6 +75,16 @@ impl Term {
 }
 
 pub fn run() {
+    run_with(None)
+}
+
+/// Opens a new Terminal that runs `cmd` as if it had been typed, as
+/// Editor's Run button does for a BASIC program.
+pub fn open_running(cmd: String) {
+    crate::task::spawn("terminal", move || run_with(Some(cmd)));
+}
+
+fn run_with(mut startup: Option<String>) {
     let w = COLS as i32 * CW + PAD * 2;
     let h = ROWS as i32 * CH + PAD * 2;
     let win = Win::new("Terminal", w, h);
@@ -150,7 +160,16 @@ pub fn run() {
         }
         let prompt = sh.prompt();
         win.draw(|c| t.draw(c, &prompt, blink % 2 == 0));
-        let Some(ev) = win.wait(500) else { blink += 1; continue };
+        let ev = match startup.take() {
+            Some(cmd) => {
+                t.input = cmd;
+                Event::Key(crate::keyboard::KeyEvent { key: Key::Enter, ctrl: false, alt: false })
+            }
+            None => match win.wait(500) {
+                Some(ev) => ev,
+                None => { blink += 1; continue }
+            },
+        };
         blink = 0;
         match ev {
             Event::Close => return,
