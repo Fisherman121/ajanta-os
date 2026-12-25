@@ -37,13 +37,15 @@
     <li>Run <code>hello</code> or <code>fault</code>: they are separate programs running in user mode. <code>calc</code> is a calculator that reads what you type, <code>basic basic/fib.bas</code> runs a BASIC program, and <code>snake</code> and <code>maze</code> are games drawn from user mode.</li>
     <li>Try <code>ifconfig</code>, <code>ping 192.168.86.1</code> or
         <code>wget http://raw.githubusercontent.com/copy/v86/master/LICENSE</code> to use Ajanta's own network stack.</li>
+    <li>Run <code>top</code> for a process list built from <code>/proc</code>, and <code>bench</code> to time system calls, page faults, pipes and fork.</li>
+    <li>Run <code>fsck --crash-test</code>: it writes a file and resets the machine halfway through, and the next boot finishes the write from the file system's journal.</li>
     <li>Open <b>Photos</b> to see pictures decoded by Ajanta's own PNG and JPEG code.</li>
     <li>On a phone, one finger works as the mouse, so you can drag windows and draw in <b>Paint</b>. Tap <b>Keyboard</b> to type, and use Flag mode in <b>Mines</b>.</li>
   </ul>
   <h2>What runs here</h2>
   <p>Everything inside the screen is Ajanta: a two-stage bootloader, a kernel with paging, a heap,
      preemptive multitasking, user-mode programs with system calls, drivers for the disk, display,
-     keyboard, mouse, network card and clock, a TCP/IP stack, its own file system, a window system and nine apps, including a small web browser and a picture viewer with its own PNG and JPEG decoders. None of it uses an existing OS or third-party crates.
+     keyboard, mouse, network card and clock, a TCP/IP stack, its own journaling file system, a window system and nine apps, including a small web browser and a picture viewer with its own PNG and JPEG decoders. None of it uses an existing OS or third-party crates.
      The page only provides the emulated PC, using <a href="https://github.com/copy/v86">v86</a>.</p>
 </section>
 
