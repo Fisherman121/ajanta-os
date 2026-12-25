@@ -72,9 +72,15 @@ impl Fs {
 
 pub(super) fn with<T>(f: impl FnOnce(&mut Fs) -> Result<T>) -> Result<T> {
     let mut g = FS.lock();
-    match g.as_mut() {
-        Some(fs) => f(fs),
-        None => Err(Error::Io),
+    let Some(fs) = g.as_mut() else { return Err(Error::Io) };
+    // Each call is one transaction; see journal.rs.
+    fs.begin();
+    match f(fs) {
+        Ok(v) => fs.commit().map(|_| v),
+        Err(e) => {
+            fs.abort();
+            Err(e)
+        }
     }
 }
 

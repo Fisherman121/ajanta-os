@@ -8,11 +8,12 @@ AjFS starts at LBA 2048 and uses 1 KiB blocks.
 
 | Block | Contents |
 |---|---|
-| 0 | superblock: magic `AFJS`, version 2, block count, inode count |
+| 0 | superblock: magic `AFJS`, version 3, block count, inode count |
 | 1 | inode bitmap, one bit per inode |
 | 2-3 | block bitmap, one bit per block (enough for 16 MiB) |
 | 4-67 | inode table: 1024 inodes of 64 bytes |
-| 68.. | file and directory data |
+| 68-132 | journal: a header block and 64 slots |
+| 133.. | file and directory data |
 
 An inode is 64 bytes: kind (file or directory), link count, size, modification time, **11 direct block numbers, one indirect block and one double indirect block**. The indirect block holds 256 more block numbers; the double indirect block holds 256 indirect blocks, for up to 11 KiB + 256 KiB + 64 MiB. The kernel caps files at 8 MiB because it reads a whole file into memory at once. Inode 1 is the root directory.
 
@@ -76,9 +77,52 @@ the problem can be shown on demand:
       1 block marked used but unreachable (leaked)
     run fsck -f to rewrite the bitmaps from the tree
 
-Question: how would you stop this happening instead of repairing it?
-A journal: write all the blocks of one operation to a log first, then a
-commit record, and only then to their real places. After a reset, replay
-the committed operations in the log and drop the rest, so every operation
-either happened or didn't. ext3 and NTFS do this for metadata. AjFS
-doesn't yet, which is why it has fsck.
+Since version 3 the journal below stops a reset from doing this, so
+`--half-create` goes round the journal on purpose: it takes the bits as a
+complete call of its own and stops there.
+
+## Journal
+
+Every public file system call is one transaction. While it runs, blocks
+it changes in the metadata (superblock, bitmaps, inode table) and in
+existing data blocks are held in memory. Blocks it allocates are written
+straight away: nothing on disk points to them until the transaction
+commits, so writing them early is safe. ext3 calls this ordered mode,
+and it keeps a large file out of the journal, since only the bitmap and
+inode blocks are logged.
+
+When the call succeeds, commit:
+
+1. copies each held block into a journal slot,
+2. writes the header with a magic number, the count and where each block
+   belongs. That one write is the commit point,
+3. writes each block to its real place,
+4. clears the header.
+
+At mount, a header with the magic number means a reset came between 2
+and 4, so the mount does step 3 again and clears it. Copying a block a
+second time gives the same result, so a replay that is itself cut off can
+run again. If the call fails part way, the held blocks are dropped and
+the disk is as it was.
+
+Blocks freed in a transaction are only released at commit. Otherwise the
+same call could hand a freed block out again and overwrite it, while the
+old inode on disk still points to it.
+
+`fsck --crash-test` shows it working: it writes `journal-test.txt` and
+resets the machine right after the commit point. The next boot prints
+`fs: replayed 4 blocks from the journal`, the file is there, and `fsck`
+is clean. CI runs the same test.
+
+Version 2 disks, which have no journal, still mount, without journaling.
+
+Question: why not journal the file data too? It would double every
+write and an 8 MiB file wouldn't fit in 64 slots. Ordered mode gets the
+property that matters: after a reset, nothing points to blocks that
+weren't fully written.
+
+Question: what if the reset comes while the header itself is being
+written? The magic number, the count and all 64 targets fit in the first
+512-byte sector of the header block, and disks write a sector all or
+nothing, so the commit record lands whole or not at all. The replay also
+skips any target past the end of the disk.

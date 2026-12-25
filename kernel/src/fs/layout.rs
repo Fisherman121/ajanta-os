@@ -6,7 +6,11 @@
 //!   block 1        inode bitmap (1 bit per inode)
 //!   blocks 2-3     block bitmap (1 bit per block)
 //!   blocks 4-67    inode table, 1024 inodes of 64 bytes
-//!   blocks 68..    file and directory data
+//!   blocks 68-132  journal: a header block and 64 slots (version 3)
+//!   blocks 133..   file and directory data
+//!
+//! Version 2 disks have no journal and data starts at block 68. The kernel
+//! still mounts them, without journaling.
 //!
 //! An inode has 11 direct block numbers, one indirect block (256 more) and
 //! one double indirect block (256 indirect blocks). Inode 1 is the root
@@ -16,17 +20,19 @@
 pub const FS_LBA: u32 = 2048;
 pub const BLOCK: usize = 1024;
 pub const MAGIC: u32 = 0x534A_4641; // "AFJS" little endian
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const INODES: u32 = 1024;
 pub const INODE_BITMAP: u32 = 1;
 pub const BLOCK_BITMAP: u32 = 2;
 pub const BLOCK_BITMAP_BLOCKS: u32 = 2;
 pub const INODE_TABLE: u32 = 4;
 pub const INODE_SIZE: usize = 64;
-/// First data block. The kernel finds free blocks through the bitmap and
-/// never needs it, but tools/mkimage lays the disk out from it.
-#[allow(dead_code)]
-pub const DATA_START: u32 = INODE_TABLE + INODES * INODE_SIZE as u32 / BLOCK as u32;
+pub const JOURNAL: u32 = INODE_TABLE + INODES * INODE_SIZE as u32 / BLOCK as u32;
+/// Slots for logged blocks, after the journal's header block.
+pub const JOURNAL_SLOTS: u32 = 64;
+pub const JOURNAL_MAGIC: u32 = 0x4C4E_4A41; // "AJNL" little endian
+/// First data block on a version 3 disk.
+pub const DATA_START: u32 = JOURNAL + 1 + JOURNAL_SLOTS;
 pub const ROOT: u32 = 1;
 pub const DIRECT: usize = 11;
 pub const PER_INDIRECT: usize = BLOCK / 4;
