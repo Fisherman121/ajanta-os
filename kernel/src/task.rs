@@ -508,6 +508,12 @@ pub fn user_pages(id: u32) -> Option<usize> {
     s.tasks.iter().find(|t| t.id == id).and_then(|t| t.space.as_ref().map(|a| a.pages()))
 }
 
+/// Runs `f` on task `id`'s address space, if it has one.
+pub fn with_space_of<R>(id: u32, f: impl FnOnce(&AddressSpace) -> R) -> Option<R> {
+    let s = SCHED.lock();
+    s.tasks.iter().find(|t| t.id == id).and_then(|t| t.space.as_deref()).map(f)
+}
+
 /// Pages a task has read in from files it mapped with mmap.
 pub fn file_pages(id: u32) -> usize {
     let s = SCHED.lock();

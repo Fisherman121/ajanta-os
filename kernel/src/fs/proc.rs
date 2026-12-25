@@ -53,6 +53,10 @@ pub fn read(p: &str) -> Result<Vec<u8>> {
             };
             s
         }
+        [id, "maps"] => {
+            let t = task(id).ok_or(Error::NotFound)?;
+            crate::process::maps(t.id).ok_or(Error::NotFound)?
+        }
         _ => return Err(Error::NotFound),
     };
     Ok(text.into_bytes())
@@ -74,8 +78,12 @@ pub fn list(p: &str) -> Result<Vec<Entry>> {
             Ok(out)
         }
         [id] if task(id).is_some() => {
-            let n = read(&format!("/proc/{}/status", id)).map(|d| d.len()).unwrap_or(0);
-            Ok(alloc::vec![file("status", n)])
+            let size = |f: &str| read(&format!("/proc/{}/{}", id, f)).map(|d| d.len()).unwrap_or(0);
+            let mut out = alloc::vec![file("status", size("status"))];
+            if read(&format!("/proc/{}/maps", id)).is_ok() {
+                out.push(file("maps", size("maps")));
+            }
+            Ok(out)
         }
         [_] => Err(if read(p).is_ok() { Error::NotDir } else { Error::NotFound }),
         _ => Err(Error::NotFound),
