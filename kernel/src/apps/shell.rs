@@ -1,0 +1,194 @@
+//! The command shell behind the Terminal app.
+//!
+//! A line is split on `|` into stages. Each command reads the previous
+//! stage's output as its input and returns text. The last stage may send
+//! its output to a file with `>` or `>>`.
+use crate::fs::{self, path};
+use alloc::{format, string::{String, ToString}, vec::Vec};
+use core::fmt::Write;
+
+pub enum Outcome {
+    Text(String),
+    Clear,
+    Exit,
+}
+
+pub struct Shell {
+    pub cwd: String,
+    pub history: Vec<String>,
+}
+
+type Res = Result<String, String>;
+
+/// Splits a command into words, keeping quoted parts together.
+fn words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut any = false;
+    for ch in s.chars() {
+        match (quote, ch) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => cur.push(c),
+            (None, '"') | (None, '\'') => { quote = Some(ch); any = true; }
+            (None, ' ') | (None, '\t') => {
+                if any || !cur.is_empty() {
+                    out.push(core::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            (None, c) => cur.push(c),
+        }
+    }
+    if any || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn size_str(n: u32) -> String {
+    if n >= 1024 { format!("{}.{}K", n / 1024, n % 1024 * 10 / 1024) } else { format!("{}", n) }
+}
+
+const HELP: &str = "\
+Files:    ls [-l] [dir]  cd [dir]  pwd  cat <file>  touch <file>  mkdir <dir>
+          rm <path>  mv <from> <to>  cp <from> <to>  hexdump <file>  df
+Text:     echo <text>  head [-n N]  wc  grep <word>  sort
+System:   ps  kill <id>  mem  uptime  date  uname  lspci  dmesg  spin
+Desktop:  open <app>  edit <file>  clear  history  reboot  exit
+Pipes:    ls | grep txt | wc        Redirect:  echo hi > note.txt   >> appends
+";
+
+impl Shell {
+    pub fn new() -> Shell {
+        Shell { cwd: "/home/guest".into(), history: Vec::new() }
+    }
+
+    fn path(&self, p: &str) -> String {
+        path::resolve(&self.cwd, p)
+    }
+
+    pub fn prompt(&self) -> String {
+        let shown = self.cwd.strip_prefix("/home/guest").map(|r| format!("~{}", r)).unwrap_or(self.cwd.clone());
+        format!("guest@ajanta {}$ ", shown)
+    }
+
+    pub fn run(&mut self, line: &str) -> Outcome {
+        let line = line.trim();
+        if line.is_empty() {
+            return Outcome::Text(String::new());
+        }
+        self.history.push(line.into());
+        match line {
+            "clear" => return Outcome::Clear,
+            "exit" => return Outcome::Exit,
+            _ => {}
+        }
+        let (cmdline, redirect) = match (line.find(">>"), line.find('>')) {
+            (Some(i), _) => (&line[..i], Some((line[i + 2..].trim(), true))),
+            (None, Some(i)) => (&line[..i], Some((line[i + 1..].trim(), false))),
+            _ => (line, None),
+        };
+        let mut input: Option<String> = None;
+        for stage in cmdline.split('|') {
+            let w = words(stage);
+            if w.is_empty() {
+                return Outcome::Text("syntax error near |\n".into());
+            }
+            match self.command(&w, input.as_deref()) {
+                Ok(out) => input = Some(out),
+                Err(e) => return Outcome::Text(format!("{}: {}\n", w[0], e)),
+            }
+        }
+        let out = input.unwrap_or_default();
+        if let Some((file, append)) = redirect {
+            let p = self.path(file);
+            let r = if append { fs::append(&p, out.as_bytes()) } else { fs::write(&p, out.as_bytes()) };
+            return Outcome::Text(match r { Ok(()) => String::new(), Err(e) => format!("{}: {}\n", file, e) });
+        }
+        Outcome::Text(out)
+    }
+
+    fn command(&mut self, w: &[String], input: Option<&str>) -> Res {
+        let arg = |i: usize| w.get(i).map(|s| s.as_str());
+        let need = |i: usize| arg(i).ok_or_else(|| String::from("missing argument"));
+        let mut o = String::new();
+        match w[0].as_str() {
+            "help" => o.push_str(HELP),
+            "pwd" => { o.push_str(&self.cwd); o.push('\n'); }
+            "cd" => {
+                let p = self.path(arg(1).unwrap_or("/home/guest"));
+                if !fs::is_dir(&p) {
+                    return Err(format!("{}: not a directory", p));
+                }
+                self.cwd = p;
+            }
+            "ls" => {
+                let long = arg(1) == Some("-l");
+                let target = self.path(arg(if long { 2 } else { 1 }).unwrap_or("."));
+                for e in fs::list(&target).map_err(|e| e.to_string())? {
+                    if long {
+                        let t = crate::drivers::rtc::DateTime::from_unix(e.mtime);
+                        let _ = writeln!(o, "{} {:>7}  {}-{:02}-{:02} {:02}:{:02}  {}{}",
+                            if e.is_dir { "d" } else { "-" }, if e.is_dir { "-".into() } else { size_str(e.size) },
+                            t.year, t.month, t.day, t.hour, t.minute, e.name, if e.is_dir { "/" } else { "" });
+                    } else {
+                        let _ = writeln!(o, "{}{}", e.name, if e.is_dir { "/" } else { "" });
+                    }
+                }
+            }
+            "cat" => {
+                if w.len() == 1 {
+                    o.push_str(input.unwrap_or(""));
+                }
+                for f in &w[1..] {
+                    o.push_str(&fs::read_to_string(&self.path(f)).map_err(|e| format!("{}: {}", f, e))?);
+                }
+            }
+            "echo" => { o.push_str(&w[1..].join(" ")); o.push('\n'); }
+            "touch" => {
+                let p = self.path(need(1)?);
+                if !fs::exists(&p) {
+                    fs::write(&p, b"").map_err(|e| e.to_string())?;
+                }
+            }
+            "mkdir" => fs::mkdir(&self.path(need(1)?)).map_err(|e| e.to_string())?,
+            "rm" => fs::remove(&self.path(need(1)?)).map_err(|e| e.to_string())?,
+            "mv" => fs::rename(&self.path(need(1)?), &self.path(need(2)?)).map_err(|e| e.to_string())?,
+            "cp" => {
+                let data = fs::read(&self.path(need(1)?)).map_err(|e| e.to_string())?;
+                fs::write(&self.path(need(2)?), &data).map_err(|e| e.to_string())?;
+            }
+            "hexdump" => {
+                let data = fs::read(&self.path(need(1)?)).map_err(|e| e.to_string())?;
+                for (i, chunk) in data.chunks(16).take(64).enumerate() {
+                    let _ = write!(o, "{:06x}  ", i * 16);
+                    for b in chunk { let _ = write!(o, "{:02x} ", b); }
+                    for _ in chunk.len()..16 { o.push_str("   "); }
+                    for &b in chunk { o.push(if (32..127).contains(&b) { b as char } else { '.' }); }
+                    o.push('\n');
+                }
+            }
+            "head" => {
+                let n = if arg(1) == Some("-n") { arg(2).and_then(|s| s.parse().ok()).unwrap_or(10) } else { 10 };
+                for l in input.unwrap_or("").lines().take(n) { o.push_str(l); o.push('\n'); }
+            }
+            "wc" => {
+                let t = input.unwrap_or("");
+                let _ = writeln!(o, "{} lines, {} words, {} bytes", t.lines().count(), t.split_whitespace().count(), t.len());
+            }
+            "grep" => {
+                let pat = need(1)?;
+                for l in input.unwrap_or("").lines().filter(|l| l.contains(pat)) { o.push_str(l); o.push('\n'); }
+            }
+            "sort" => {
+                let mut v: Vec<&str> = input.unwrap_or("").lines().collect();
+                v.sort();
+                for l in v { o.push_str(l); o.push('\n'); }
+            }
+            "history" => for (i, h) in self.history.iter().enumerate() { let _ = writeln!(o, "{:4}  {}", i + 1, h); },
+            _ => return super::sysinfo::command(w, &mut o).map(|_| o),
+        }
+        Ok(o)
+    }
+}

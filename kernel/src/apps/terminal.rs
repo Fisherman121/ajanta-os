@@ -1,0 +1,139 @@
+//! Terminal: a text grid in a window, running the shell.
+use super::shell::{Outcome, Shell};
+use crate::gui::canvas::{CH, CW};
+use crate::gui::wm::{Event, Win};
+use crate::gui::*;
+use crate::keyboard::Key;
+use alloc::{string::String, vec::Vec};
+
+const COLS: usize = 78;
+const ROWS: usize = 24;
+const PAD: i32 = 6;
+const SCROLLBACK: usize = 400;
+
+struct Term {
+    lines: Vec<String>,
+    input: String,
+    scroll: usize, // lines scrolled back from the bottom
+    hist_pos: usize,
+}
+
+impl Term {
+    /// Appends text, wrapping long lines to the grid width.
+    fn print(&mut self, text: &str) {
+        for (i, part) in text.split('\n').enumerate() {
+            if i > 0 {
+                self.lines.push(String::new());
+            }
+            for ch in part.chars() {
+                if self.lines.last().map(|l| l.len() >= COLS).unwrap_or(true) {
+                    self.lines.push(String::new());
+                }
+                let c = if ch.is_ascii() && !ch.is_ascii_control() { ch } else if ch == '\t' { ' ' } else { '?' };
+                self.lines.last_mut().unwrap().push(c);
+            }
+        }
+        if self.lines.len() > SCROLLBACK {
+            let n = self.lines.len() - SCROLLBACK;
+            self.lines.drain(..n);
+        }
+    }
+
+    fn draw(&self, c: &mut crate::gui::canvas::Canvas, prompt: &str, cursor_on: bool) {
+        c.clear(INK);
+        // The last line holds the prompt and whatever is being typed.
+        let mut view: Vec<String> = self.lines.clone();
+        let mut cur = view.pop().unwrap_or_default();
+        cur.push_str(prompt);
+        cur.push_str(&self.input);
+        let mut cursor = (0, 0);
+        for (i, chunk) in cur.as_bytes().chunks(COLS).enumerate() {
+            view.push(String::from_utf8_lossy(chunk).into());
+            cursor = (chunk.len(), i);
+        }
+        if cur.is_empty() || cur.len() % COLS == 0 {
+            view.push(String::new());
+            cursor = (0, 0);
+        }
+        let end = view.len() - self.scroll.min(view.len().saturating_sub(ROWS));
+        let start = end.saturating_sub(ROWS);
+        for (row, line) in view[start..end].iter().enumerate() {
+            let y = PAD + row as i32 * CH;
+            let color = if line.starts_with("guest@ajanta") { LIGHT } else { WHITE };
+            c.text(PAD, y, line, color);
+        }
+        if cursor_on && self.scroll == 0 {
+            let row = (end - start - 1) as i32;
+            let _ = cursor;
+            let x = PAD + view[end - 1].len() as i32 * CW;
+            c.fill(x, PAD + row * CH + 2, CW, CH - 3, ACCENT);
+        }
+        if self.scroll > 0 {
+            c.fill(c.w - 6, 4, 2, c.h - 8, GRAY);
+        }
+    }
+}
+
+pub fn run() {
+    let w = COLS as i32 * CW + PAD * 2;
+    let h = ROWS as i32 * CH + PAD * 2;
+    let win = Win::new("Terminal", w, h);
+    let mut sh = Shell::new();
+    let mut t = Term { lines: Vec::new(), input: String::new(), scroll: 0, hist_pos: 0 };
+    let motd = crate::fs::read_to_string("/etc/motd").unwrap_or_default();
+    t.print(&motd);
+    t.print("\n");
+    let mut blink = 0u32;
+    loop {
+        let prompt = sh.prompt();
+        win.draw(|c| t.draw(c, &prompt, blink % 2 == 0));
+        let Some(ev) = win.wait(500) else { blink += 1; continue };
+        blink = 0;
+        match ev {
+            Event::Close => return,
+            Event::Wheel(d) => t.scroll = (t.scroll as i32 - d * 3).clamp(0, SCROLLBACK as i32) as usize,
+            Event::Key(k) => {
+                t.scroll = 0;
+                match k.key {
+                    Key::Char(b'l') if k.ctrl => t.lines.clear(),
+                    Key::Char(b'c') if k.ctrl => {
+                        let line = core::mem::take(&mut t.input);
+                        t.print(&prompt);
+                        t.print(&line);
+                        t.print("^C\n");
+                    }
+                    Key::Char(ch) => {
+                        if t.input.len() < 256 {
+                            t.input.push(ch as char);
+                        }
+                    }
+                    Key::Backspace => { t.input.pop(); }
+                    Key::Up | Key::Down => {
+                        let n = sh.history.len();
+                        if n > 0 {
+                            t.hist_pos = if k.key == Key::Up { t.hist_pos.saturating_sub(1) } else { (t.hist_pos + 1).min(n) };
+                            t.input = sh.history.get(t.hist_pos).cloned().unwrap_or_default();
+                        }
+                    }
+                    Key::PageUp => t.scroll += ROWS / 2,
+                    Key::PageDown => t.scroll = t.scroll.saturating_sub(ROWS / 2),
+                    Key::Enter => {
+                        let line = core::mem::take(&mut t.input);
+                        t.print(&prompt);
+                        t.print(&line);
+                        t.print("\n");
+                        win.draw(|c| t.draw(c, "", false));
+                        match sh.run(&line) {
+                            Outcome::Text(s) => t.print(&s),
+                            Outcome::Clear => t.lines.clear(),
+                            Outcome::Exit => return,
+                        }
+                        t.hist_pos = sh.history.len();
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}

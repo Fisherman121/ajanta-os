@@ -21,7 +21,7 @@ const image = args[0] && !args[0].startsWith("--") ? args[0] : join(root, "build
 const until = opt("--until", "AJANTA READY");
 const timeout = Number(opt("--timeout", "60"));
 const keys = opt("--keys", null);
-// --do "click:55,40|type:ls\n|wait:500|rclick:10,10|key:0x1c" runs after boot.
+// --do "click:55,40;;type:ls\n;;wait:500;;rclick:10,10;;key:0x1c" runs after boot.
 const actions = opt("--do", null);
 const shot = opt("--shot", null);
 
@@ -84,7 +84,7 @@ async function sendKeys() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function runActions() {
     await sleep(800);
-    for (const a of actions.split("|")) {
+    for (const a of actions.split(";;")) {
         const [op, arg = ""] = [a.slice(0, a.indexOf(":")), a.slice(a.indexOf(":") + 1)];
         if (op === "click" || op === "rclick" || op === "move") {
             const [x, y] = arg.split(",").map(Number);
