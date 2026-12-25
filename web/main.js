@@ -26,7 +26,9 @@ async function idb(mode, fn) {
 }
 
 async function loadImage() {
-  const res = await fetch("ajanta.img.gz");
+  // "no-cache" still uses the browser's copy, but only after asking the
+  // server whether it changed, so a new release boots straight away.
+  const res = await fetch("ajanta.img.gz", { cache: "no-cache" });
   const stream = res.body.pipeThrough(new DecompressionStream("gzip"));
   const image = new Uint8Array(await new Response(stream).arrayBuffer());
   // Bootloader and kernel always come from the fresh image; the file
@@ -123,6 +125,19 @@ for (const [type, down] of [["touchstart", true], ["touchmove", null], ["touchen
     if (down !== null) emulator.bus.send("mouse-click", [down, false, false]);
   }, { passive: false });
 }
+
+// Full screen gives the 800x600 desktop the whole display, which matters
+// most on a phone; turning the phone sideways then fills it.
+document.getElementById("fullscreen").onclick = async () => {
+  try {
+    await screen.requestFullscreen();
+    if (window.screen.orientation && window.screen.orientation.lock) {
+      await window.screen.orientation.lock("landscape").catch(() => {});
+    }
+  } catch (e) {
+    status.textContent = "This browser does not allow full screen here";
+  }
+};
 
 document.getElementById("keyboard").onclick = () => document.querySelector(".phone_keyboard").focus();
 document.getElementById("restart").onclick = () => emulator.restart();
