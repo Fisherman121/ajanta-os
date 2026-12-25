@@ -64,6 +64,12 @@ pub fn command(w: &[alloc::string::String], o: &mut String, cwd: &str) -> Result
             }
         }
         "dmesg" => o.push_str(crate::log::contents()),
+        "copy" => {
+            let f = arg(1).ok_or("usage: copy <file>")?;
+            let data = crate::fs::read(&crate::fs::path::resolve(cwd, f)).map_err(|e| format!("{}: {}", f, e))?;
+            crate::drivers::mouse::set_host_clipboard(&data[..data.len().min(65536)]);
+            let _ = writeln!(o, "copied {} bytes to the clipboard of the page", data.len().min(65536));
+        }
         "read" => super::reader::open(arg(1).map(String::from)),
         "open" => {
             let name = arg(1).ok_or("usage: open <app>")?;
