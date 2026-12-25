@@ -77,6 +77,24 @@ pub fn args() -> Vec<String> {
     String::from_utf8_lossy(&buf[..n]).split_whitespace().map(String::from).collect()
 }
 
+/// Creates a copy of this process. Returns 0 in the child, the child's
+/// id in the parent, or a negative error.
+pub fn fork() -> i32 {
+    syscall(15, 0, 0, 0, 0)
+}
+
+/// Replaces this process with the program at `path`. `args` is its whole
+/// command line, program name first. Returns only on failure.
+pub fn exec(path: &str, args: &str) -> i32 {
+    syscall(16, path.as_ptr() as u32, path.len() as u32, args.as_ptr() as u32, args.len() as u32)
+}
+
+/// Waits for process `pid` to end and returns its exit code, or -1 if it
+/// was stopped rather than exiting.
+pub fn wait(pid: u32) -> i32 {
+    syscall(17, pid, 0, 0, 0)
+}
+
 /// Standard input with a small buffer, so reading a line at a time does
 /// not make a system call per byte.
 pub struct Stdin {

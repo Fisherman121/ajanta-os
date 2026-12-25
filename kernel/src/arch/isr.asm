@@ -47,6 +47,7 @@ isr_common:
     push esp                        ; &mut Frame
     call isr_dispatch
     add esp, 4
+isr_return:
     pop gs
     pop fs
     pop es
@@ -86,6 +87,16 @@ switch_context:
     pop ebx
     pop ebp
     ret
+
+; void resume_user(const Frame *frame)
+;
+; Returns to ring 3 with every register taken from a saved interrupt
+; frame, followed by the user ESP and SS. A forked child starts this way,
+; from a copy of its parent's system call frame.
+global resume_user
+resume_user:
+    mov esp, [esp + 4]
+    jmp isr_return
 
 section .rodata
 global isr_table

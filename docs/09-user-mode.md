@@ -2,7 +2,7 @@
 
 Files: `kernel/src/process.rs`, `kernel/src/syscall.rs`, `kernel/src/mm/paging.rs` (`AddressSpace`), `enter_user` in `arch/isr.asm`, `user/`
 
-The desktop apps are kernel tasks. Programs in `/bin` are different: they are separate ELF files, run in **ring 3**, have **their own page directory**, and can only reach the kernel through `int 0x80`. Type `ls /bin` in the terminal, then `hello`, `motd`, `primes`, `fault`, `life`, `calc`, `memtest` or `uniq`.
+The desktop apps are kernel tasks. Programs in `/bin` are different: they are separate ELF files, run in **ring 3**, have **their own page directory**, and can only reach the kernel through `int 0x80`. Type `ls /bin` in the terminal, then `hello`, `motd`, `primes`, `fault`, `life`, `calc`, `memtest`, `uniq`, `forktest` or `sh`.
 
 ## Address spaces
 
@@ -44,6 +44,9 @@ The scheduler loads the next task's directory into `CR3` on every switch (or the
 | 12 | `sbrk(delta)` | moves the end of the heap, returns the old end |
 | 13 | `read(buf, len)` | waits for input; returns 0 once the input is closed |
 | 14 | `args(buf, len)` | copies the command line |
+| 15 | `fork()` | copies the process; returns 0 in the child and the child's id in the parent |
+| 16 | `exec(path, len, args, len)` | replaces the process with another program |
+| 17 | `wait(pid)` | waits for a process to end and returns its exit code |
 
 `life` uses the last three: a Game of Life that computes and draws every pixel in ring 3 and hands the frame to the kernel, which copies it into the window's canvas. The compositor treats it like any other window, and closes it if the program is stopped with Ctrl+C.
 
@@ -72,6 +75,23 @@ The terminal works like a terminal in cooked mode while a program runs: it echoe
 
 User programs are built for i586, where `f64` arithmetic runs on the x87 FPU. The FPU registers belong to whichever task is on the CPU, so `switch_context` saves the 108-byte FPU image with `fnsave` and loads the next task's with `frstor`. A new task's stack starts with the image `fninit` would leave. The kernel itself never uses floating point, so a system call or interrupt does not disturb a program's FPU state. `calc` relies on this, and writes out `sqrt` (Newton's method) and `sin` (a Taylor series after reducing the angle), since a `no_std` program has no maths library.
 
+## fork, exec and wait
+
+`fork` copies a process without copying its memory. `AddressSpace::fork` allocates new page tables only: every writable user page becomes read-only in both parent and child and is marked copy-on-write with bit 9, which the CPU ignores, and the frame's owner count goes up by one (`mm/frame.rs` keeps a byte per frame). The first write to such a page faults with error bits "present" and "write"; the handler gives the writer its own copy, or, if it is the last owner, just turns write access back on. Because `CR0.WP` is set, a write by the kernel into a program's buffer during a system call takes the same path.
+
+The child starts from a copy of the parent's system call frame, the registers plus the user ESP and SS the CPU pushed, with EAX set to 0. `resume_user` points ESP at that copy and jumps into the normal interrupt exit path, so the child leaves the same `int 0x80` as its parent, in the same place, seeing a different return value.
+
+`forktest` shows the cost:
+
+```
+parent filled 2 MiB         free  56352 KiB
+child after fork            free  56276 KiB    page tables and a kernel stack
+child wrote 256 KiB         free  56016 KiB    64 pages copied
+parent: child 8 exited (7)  free  56352 KiB
+```
+
+`exec` loads a new ELF into a fresh address space and drops the old one; `wait` sleeps until the process is gone and returns the exit code it passed to `exit`, which is kept in a small table because parent and child share one pipe. `sh` is a shell that runs in ring 3 and uses all three the Unix way: fork, exec in the child, wait in the parent. Ctrl+C in the terminal stops the newest process writing to the pipe, so it ends the program the shell started and leaves the shell running.
+
 ## Faults
 
 The `fault` program reads address `0x00100000`, where the kernel lives. That page is present but supervisor-only, so the CPU raises a page fault with error code 5 (present, user mode, read). The handler sees from the saved CS that the fault came from ring 3, writes a message to the program's pipe and ends the task. Its address space is freed when the task is reaped.
@@ -86,4 +106,5 @@ The `fault` program reads address `0x00100000`, where the kernel lives. That pag
 - *What does the TSS do here?* It holds the kernel stack pointer the CPU switches to on entry from ring 3. Without it, the CPU would push the interrupt frame onto the user's stack.
 - *Why map heap pages lazily?* Programs often reserve more than they use (a `Vec` that doubles its capacity). Mapping on first touch spends memory only on pages that are used, and the same fault path grows the stack.
 - *Why save the FPU on every switch rather than lazily?* Lazy saving (set `CR0.TS`, save on the first `#NM` fault) is cheaper when few tasks use floating point. Saving always is 108 bytes per switch and much simpler to get right.
-- *How would you add `fork`?* Copy the user half of the directory with every page marked read-only, and copy a page on the first write fault (copy-on-write).
+- *Why copy-on-write?* Most children call `exec` straight away, so copying the parent's memory would be wasted. Sharing until a write costs only page tables.
+- *How does the child know it is the child?* Its saved EAX was set to 0 before it was resumed; the parent's EAX gets the child's id.

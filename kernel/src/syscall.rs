@@ -3,6 +3,7 @@
 //! result comes back in EAX; negative values are errors.
 use crate::arch::idt::Frame;
 use crate::mm::paging::{USER_BASE, USER_END};
+use alloc::string::String;
 
 pub const EXIT: u32 = 0;
 pub const WRITE: u32 = 1;
@@ -19,6 +20,9 @@ pub const WIN_EVENT: u32 = 11;
 pub const SBRK: u32 = 12;
 pub const READ: u32 = 13;
 pub const ARGS: u32 = 14;
+pub const FORK: u32 = 15;
+pub const EXEC: u32 = 16;
+pub const WAIT: u32 = 17;
 
 /// Windows opened by user programs, by owning task. The compositor drops
 /// a window when its task ends; the handle here is dropped on the next open.
@@ -140,9 +144,7 @@ pub fn dispatch(f: &mut Frame) {
     let (a, b, c) = (f.ebx, f.ecx, f.edx);
     let r: i32 = match f.eax {
         EXIT => {
-            if let Some(p) = crate::task::current_pipe() {
-                p.lock().exit = Some(a as i32);
-            }
+            crate::process::record_exit(crate::task::current_id(), a as i32);
             crate::task::exit();
         }
         WRITE => match user_range(a, b) {
@@ -193,6 +195,16 @@ pub fn dispatch(f: &mut Frame) {
         WIN_DRAW => win_draw(a, b, c),
         WIN_EVENT => win_event(a, b),
         READ => read(a, b),
+        FORK => crate::process::fork(f),
+        EXEC => match (user_range(a, b), user_range(c, f.esi)) {
+            (Some((pp, pn)), Some((ap, an))) => {
+                let path = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(pp, pn) }).into_owned();
+                let args = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(ap, an) }).into_owned();
+                crate::process::exec(path, args)
+            }
+            _ => EFAULT,
+        },
+        WAIT => crate::process::wait(a),
         ARGS => args(a, b),
         SBRK => crate::process::sbrk(a as i32).map(|p| p as i32).unwrap_or(-12), // ENOMEM
         _ => -38, // ENOSYS

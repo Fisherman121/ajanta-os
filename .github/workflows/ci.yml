@@ -35,6 +35,11 @@ jobs:
           node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
           --do "click:55,40;;type:memtest > m.txt\n;;wait:4000;;type:calc > c.txt\n;;wait:800;;type:6 * 7\n;;key:29,32,160,157;;wait:1500;;type:cat c.txt m.txt | uniq > all.txt\n;;wait:1500"
           --disk-has "> 42"
+      - name: Fork with copy-on-write, and run a program from the user-mode shell
+        run: >
+          node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
+          --do "click:55,40;;type:forktest > f.txt\n;;wait:4000;;type:sh > s.txt\n;;wait:800;;type:hello\n;;wait:1500;;type:exit\n;;wait:1000;;type:cat s.txt >> f.txt\n;;wait:800"
+          --disk-has "forktest ok"
       - name: Get an address by DHCP and ping the gateway
         run: >
           node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"

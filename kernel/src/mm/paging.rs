@@ -7,7 +7,7 @@
 //! mapped one 4 KiB page at a time through `map`.
 use super::{frame, PAGE};
 use crate::sync::IrqLock;
-use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const PRESENT: u32 = 1;
 const WRITE: u32 = 2;
@@ -17,6 +17,8 @@ const USER: u32 = 1 << 2;
 /// User programs live between 1 GiB and 2 GiB.
 pub const USER_BASE: usize = 0x4000_0000;
 pub const USER_END: usize = 0x8000_0000;
+/// A page table bit the CPU ignores, used to mark copy-on-write pages.
+const COW: u32 = 1 << 9;
 const USER_PDE: core::ops::Range<usize> = (USER_BASE >> 22)..(USER_END >> 22);
 
 #[repr(align(4096))]
@@ -193,6 +195,66 @@ impl AddressSpace {
             *pte = 0;
             unsafe { core::arch::asm!("invlpg [{}]", in(reg) virt) };
         }
+    }
+
+    /// Makes a copy of the user half for a child process without copying
+    /// any memory. Every writable page becomes read-only and marked
+    /// copy-on-write in both spaces, and its frame gains an owner. Only
+    /// page tables are allocated. Must be called on the active space.
+    pub fn fork(&self) -> Option<AddressSpace> {
+        let child = AddressSpace::new();
+        let (pe, ce) = (self.entries(), child.entries());
+        for i in USER_PDE {
+            if pe[i] & PRESENT == 0 {
+                continue;
+            }
+            let t = frame::alloc()?;
+            unsafe { core::ptr::write_bytes(t as *mut u8, 0, PAGE) };
+            ce[i] = t as u32 | PRESENT | WRITE | USER;
+            let parent = unsafe { &mut *((pe[i] & !0xFFF) as *mut [u32; 1024]) };
+            let copy = unsafe { &mut *(t as *mut [u32; 1024]) };
+            for (p, c) in parent.iter_mut().zip(copy.iter_mut()) {
+                if *p & PRESENT == 0 {
+                    continue;
+                }
+                if *p & WRITE != 0 {
+                    *p = (*p & !WRITE) | COW;
+                }
+                if !frame::share((*p & !0xFFF) as usize) {
+                    return None;
+                }
+                *c = *p;
+            }
+        }
+        child.heap_start.store(self.heap_start.load(Relaxed), Relaxed);
+        child.brk.store(self.brk.load(Relaxed), Relaxed);
+        // The parent's pages just became read-only: drop stale TLB entries.
+        unsafe { core::arch::asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _) };
+        Some(child)
+    }
+
+    /// Handles a write to a copy-on-write page. A page still shared gets
+    /// a private copy; the last owner just gets write access back.
+    pub fn cow_fault(&self, virt: usize) -> bool {
+        let pde = self.entries()[virt >> 22];
+        if pde & PRESENT == 0 || !(USER_BASE..USER_END).contains(&virt) {
+            return false;
+        }
+        let pte = unsafe { &mut *((pde & !0xFFF) as *mut u32).add((virt >> 12) & 0x3FF) };
+        if *pte & (PRESENT | COW) != PRESENT | COW {
+            return false;
+        }
+        let old = (*pte & !0xFFF) as usize;
+        if frame::is_shared(old) {
+            let Some(new) = frame::alloc() else { return false };
+            unsafe { core::ptr::copy_nonoverlapping(old as *const u8, new as *mut u8, PAGE) };
+            frame::free(old); // drops this space's share
+            *pte = new as u32 | PRESENT | WRITE | USER;
+        } else {
+            *pte = (*pte | WRITE) & !COW;
+        }
+        unsafe { core::arch::asm!("invlpg [{}]", in(reg) virt) };
+        true
     }
 
     /// Whether `virt` already has a page.

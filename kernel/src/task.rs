@@ -14,9 +14,8 @@ use crate::mm::paging::AddressSpace;
 const FPU_WORDS: usize = 27;
 
 pub struct Pipe {
-    /// What the program wrote.
+    /// What the program, and any children it forks, wrote.
     pub text: String,
-    pub exit: Option<i32>,
     /// What the program has yet to read, and whether more can come.
     pub input: alloc::collections::VecDeque<u8>,
     pub eof: bool,
@@ -28,7 +27,6 @@ impl Pipe {
     pub fn new(args: &str, input: Option<&str>) -> Pipe {
         Pipe {
             text: String::new(),
-            exit: None,
             input: input.unwrap_or("").bytes().collect(),
             eof: input.is_some(),
             args: args.into(),
@@ -289,6 +287,25 @@ pub fn wake(id: u32) {
 pub fn current_id() -> u32 {
     let s = SCHED.lock();
     s.tasks.get(s.current).map(|t| t.id).unwrap_or(0)
+}
+
+/// The newest task writing to `pipe`: the program in the foreground.
+pub fn newest_on_pipe(pipe: &PipeRef) -> Option<u32> {
+    SCHED.lock().tasks.iter()
+        .filter(|t| t.state != State::Dead && t.pipe.as_ref().is_some_and(|p| Arc::ptr_eq(p, pipe)))
+        .map(|t| t.id)
+        .max()
+}
+
+pub fn current_name() -> String {
+    let s = SCHED.lock();
+    s.tasks[s.current].name.clone()
+}
+
+pub fn set_name(name: &str) {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    s.tasks[cur].name = name.into();
 }
 
 pub fn exists(id: u32) -> bool {
