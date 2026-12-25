@@ -37,9 +37,9 @@ pub extern "C" fn kmain(info: &'static BootInfo) -> ! {
     arch::pic::init();
     time::init();
     keyboard::init();
+    task::init();
     arch::sti();
-    time::spin_ms(50);
-    kprintln!("timer running, {} ticks", time::ticks());
+    scheduler_selftest();
     kprintln!("AJANTA READY");
     loop {
         while let Some(k) = keyboard::poll() {
@@ -47,6 +47,22 @@ pub extern "C" fn kmain(info: &'static BootInfo) -> ! {
         }
         unsafe { core::arch::asm!("hlt") };
     }
+}
+
+/// Two tasks that never yield must both make progress: that only happens if
+/// the timer preempts them.
+fn scheduler_selftest() {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    static A: AtomicU32 = AtomicU32::new(0);
+    static B: AtomicU32 = AtomicU32::new(0);
+    let a = task::spawn("spin-a", || loop { A.fetch_add(1, Relaxed); });
+    let b = task::spawn("spin-b", || loop { B.fetch_add(1, Relaxed); });
+    task::sleep_ms(200);
+    task::kill(a);
+    task::kill(b);
+    let (x, y) = (A.load(Relaxed), B.load(Relaxed));
+    assert!(x > 0 && y > 0, "preemption failed");
+    kprintln!("[ ok ] preemption: two busy tasks both ran ({} and {} loops)", x, y);
 }
 
 fn heap_selftest() {
