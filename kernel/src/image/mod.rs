@@ -1,4 +1,4 @@
-//! Image files: PNG and baseline JPEG, decoded from scratch.
+//! Image files: PNG, baseline JPEG and PPM, decoded from scratch.
 pub mod inflate;
 pub mod jpeg;
 pub mod png;
@@ -17,9 +17,34 @@ pub fn decode(data: &[u8]) -> Result<Image, &'static str> {
         png::decode(data)
     } else if jpeg::is_jpeg(data) {
         jpeg::decode(data)
+    } else if data.starts_with(b"P6") {
+        ppm(data)
     } else {
-        Err("not an image Ajanta can read (PNG or JPEG)")
+        Err("not an image Ajanta can read (PNG, JPEG or PPM)")
     }
+}
+
+/// PPM (P6), the format Paint saves: a text header, then RGB bytes.
+fn ppm(data: &[u8]) -> Result<Image, &'static str> {
+    let mut fields = [0usize; 3];
+    let mut i = 2;
+    for f in fields.iter_mut() {
+        while i < data.len() && data[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let start = i;
+        while i < data.len() && data[i].is_ascii_digit() {
+            i += 1;
+        }
+        *f = core::str::from_utf8(&data[start..i]).ok().and_then(|s| s.parse().ok()).ok_or("bad PPM header")?;
+    }
+    let [w, h, max] = fields;
+    let body = data.get(i + 1..).ok_or("bad PPM header")?;
+    if max != 255 || w == 0 || h == 0 || w * h > 1 << 22 || body.len() < w * h * 3 {
+        return Err("unsupported PPM file");
+    }
+    let px = body.chunks_exact(3).take(w * h).map(|p| 0xFF00_0000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect();
+    Ok(Image { w, h, px })
 }
 
 /// Blends `src` over `dst` by `a` (0 to 255).
