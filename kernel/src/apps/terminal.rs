@@ -106,13 +106,35 @@ pub fn run() {
                     Some(code) => t.print(&alloc::format!("[exit status {}]\n", code)),
                     None => t.print("[stopped]\n"),
                 }
+                t.input.clear();
                 running = None;
             } else {
-                win.draw(|c| t.draw(c, "", false));
+                // Typed text is shown on the last line and handed to the
+                // program a line at a time, as a terminal in cooked mode does.
+                win.draw(|c| t.draw(c, "", true));
                 if let Some(Event::Key(k)) = win.wait(50) {
-                    if k.ctrl && k.key == Key::Char(b'c') {
-                        crate::task::kill(*id);
-                        t.print("^C\n");
+                    match k.key {
+                        Key::Char(b'c') if k.ctrl => {
+                            crate::task::kill(*id);
+                            t.input.clear();
+                            t.print("^C\n");
+                        }
+                        Key::Char(b'd') if k.ctrl => {
+                            let line = core::mem::take(&mut t.input);
+                            t.print(&line);
+                            let mut p = pipe.lock();
+                            p.input.extend(line.bytes());
+                            p.eof = true;
+                        }
+                        Key::Char(ch) if !k.ctrl && t.input.len() < 256 => t.input.push(ch as char),
+                        Key::Backspace => { t.input.pop(); }
+                        Key::Enter => {
+                            let line = core::mem::take(&mut t.input);
+                            t.print(&line);
+                            t.print("\n");
+                            pipe.lock().input.extend(line.bytes().chain(Some(b'\n')));
+                        }
+                        _ => {}
                     }
                 }
                 continue;
