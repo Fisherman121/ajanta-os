@@ -60,6 +60,14 @@ pub fn command(w: &[alloc::string::String], o: &mut String, cwd: &str) -> Result
                 let _ = writeln!(o, "took inode {} and block {}, then stopped as if the power went", n, b);
                 return Ok(());
             }
+            if arg(1) == Some("--crash-test") {
+                // Built at run time so the text isn't in the kernel image,
+                // which lets a test tell a replayed file from the binary.
+                let text = format!("journal test {}\n", 6 * 7);
+                let _ = writeln!(o, "writing journal-test.txt, then resetting right after the commit point");
+                crate::fs::crash_test(&format!("{}/journal-test.txt", cwd), &text).map_err(|e| format!("fsck: {}", e))?;
+                return Ok(());
+            }
             let fix = arg(1) == Some("-f");
             let r = crate::fs::fsck(fix).map_err(|e| format!("fsck: {}", e))?;
             let _ = writeln!(o, "fsck: {} files, {} directories, {} blocks in use", r.files, r.dirs, r.blocks);

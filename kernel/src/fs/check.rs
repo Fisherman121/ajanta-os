@@ -114,10 +114,10 @@ pub fn fsck(fix: bool) -> Result<Report> {
             dirs: 0,
             problems: Vec::new(),
         };
-        // The superblock, bitmaps and inode table are always in use, and
+        // The superblock, bitmaps, inode table and journal are in use, and
         // inode 0 is never handed out.
-        let meta = INODE_TABLE + INODES * INODE_SIZE as u32 / BLOCK as u32;
-        w.blocks[..meta as usize].fill(true);
+        // The journal counts as metadata on a version 3 disk.
+        w.blocks[..fs.data_start as usize].fill(true);
         w.inodes[0] = true;
         fs.check_tree(&mut w, ROOT, 0)?;
         let mut problems = core::mem::take(&mut w.problems);
