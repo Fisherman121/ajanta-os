@@ -11,10 +11,12 @@ pub enum Style {
     Quiet,
 }
 
-/// One block of text: a paragraph, heading or list item.
+/// One block of text: a paragraph, heading or list item, or a picture.
 pub struct Block {
     pub runs: Vec<(Style, String)>,
     pub indent: bool,
+    /// For a picture: where to load it from.
+    pub image: Option<String>,
 }
 
 pub struct Page {
@@ -67,7 +69,7 @@ struct Builder {
 impl Builder {
     fn flush(&mut self) {
         let empty = self.cur.runs.iter().all(|(_, t)| t.trim().is_empty());
-        let next = Block { runs: Vec::new(), indent: false };
+        let next = Block { runs: Vec::new(), indent: false, image: None };
         let done = core::mem::replace(&mut self.cur, next);
         if !empty {
             self.page.blocks.push(done);
@@ -109,7 +111,7 @@ fn attr(tag: &str, name: &str) -> Option<String> {
 pub fn parse(html: &str) -> Page {
     let mut b = Builder {
         page: Page { title: String::new(), blocks: Vec::new(), links: Vec::new() },
-        cur: Block { runs: Vec::new(), indent: false },
+        cur: Block { runs: Vec::new(), indent: false, image: None },
         style: Style::Text,
         skip: 0,
     };
@@ -150,6 +152,13 @@ pub fn parse(html: &str) -> Page {
                         b.cur.indent = true;
                         b.cur.runs.push((Style::Quiet, String::from("- ")));
                     }
+                } else if name == "img" && b.skip == 0 {
+                    // Tiny pictures are icons and spacers; leave them out.
+                    let small = attr(tag, "width").and_then(|w| w.parse::<u32>().ok()).is_some_and(|w| w < 48);
+                    if let (Some(src), false) = (attr(tag, "src"), small) {
+                        b.flush();
+                        b.page.blocks.push(Block { runs: Vec::new(), indent: false, image: Some(src) });
+                    }
                 } else if name == "a" {
                     if closing {
                         b.style = Style::Text;
@@ -183,7 +192,12 @@ pub fn plain(text: &str) -> Page {
     for line in text.lines() {
         let heading = line.starts_with('#');
         let body: String = line.trim_start_matches('#').trim_start().chars().filter_map(glyph).collect();
-        blocks.push(Block { runs: alloc::vec![(if heading { Style::Heading } else { Style::Text }, body)], indent: false });
+        // A Markdown picture on a line of its own: ![alt](path)
+        if let Some(src) = line.trim().strip_prefix("![").and_then(|r| r.split_once("](")).and_then(|(_, r)| r.strip_suffix(')')) {
+            blocks.push(Block { runs: Vec::new(), indent: false, image: Some(String::from(src)) });
+            continue;
+        }
+        blocks.push(Block { runs: alloc::vec![(if heading { Style::Heading } else { Style::Text }, body)], indent: false, image: None });
     }
     Page { title: String::new(), blocks, links: Vec::new() }
 }
