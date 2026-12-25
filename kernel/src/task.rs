@@ -63,7 +63,7 @@ struct Task {
     locks: u32,
     kill_pending: bool,
     /// Set for user programs: their page directory and output.
-    space: Option<AddressSpace>,
+    space: Option<Arc<AddressSpace>>,
     pipe: Option<PipeRef>,
     /// Open files, for user programs.
     fds: crate::fd::Table,
@@ -363,10 +363,21 @@ pub fn list() -> Vec<Info> {
 
 /// Gives the current task a user address space and switches to it.
 pub fn set_space(space: AddressSpace) {
+    share_space(Arc::new(space));
+}
+
+/// Gives the current task an address space that other tasks also use:
+/// the threads of one program share one.
+pub fn share_space(space: Arc<AddressSpace>) {
     let mut s = SCHED.lock();
     let cur = s.current;
     space.activate();
     s.tasks[cur].space = Some(space);
+}
+
+pub fn current_space() -> Option<Arc<AddressSpace>> {
+    let s = SCHED.lock();
+    s.tasks[s.current].space.clone()
 }
 
 /// Runs `f` with the current task's table of open files. `f` must not
@@ -380,7 +391,7 @@ pub fn with_fds<R>(f: impl FnOnce(&mut crate::fd::Table) -> R) -> Option<R> {
 /// Runs `f` with the current task's address space.
 pub fn with_space<R>(f: impl FnOnce(&AddressSpace) -> R) -> Option<R> {
     let s = SCHED.lock();
-    s.tasks[s.current].space.as_ref().map(f)
+    s.tasks[s.current].space.as_deref().map(f)
 }
 
 pub fn current_pipe() -> Option<PipeRef> {

@@ -257,6 +257,11 @@ impl AddressSpace {
         true
     }
 
+    /// A number that identifies this address space: its directory.
+    pub fn key(&self) -> usize {
+        self.dir
+    }
+
     /// Whether `virt` already has a page.
     pub fn is_mapped(&self, virt: usize) -> bool {
         let e = self.entries();
