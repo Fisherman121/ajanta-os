@@ -73,6 +73,7 @@ pub fn run() {
             let p = fs::path::resolve(cwd, &e.name);
             if e.is_dir { *cwd = p; true }
             else if p.ends_with(".ppm") { super::paint::open(Some(p)); false }
+            else if super::photos::is_picture(&p) { super::photos::open(Some(p)); false }
             else { super::editor::open(Some(p)); false }
         };
         match ev {
