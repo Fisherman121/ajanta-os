@@ -175,10 +175,18 @@ fn load(url: &str) -> (Page, String) {
     }
     let t0 = crate::time::ticks();
     match super::netcmds::http_get(url) {
+        // The emulator answers 502 when the browser itself could not fetch
+        // the page, nearly always because the site does not allow
+        // cross-origin requests. Its own error text is a stack trace.
+        Ok((status, _)) if status.contains(" 502") => (
+            html::plain(&format!("# Could not load the page\n{}\n\nThe site does not let other sites' pages read it (no cross-origin access), so the browser running Ajanta refused it. Wikipedia articles and raw.githubusercontent.com files work.", url)),
+            String::from("blocked by the browser"),
+        ),
         Ok((status, body)) => {
             let text = String::from_utf8_lossy(&body);
             let ms = (crate::time::ticks() - t0) * 10;
-            let note = format!("{}, {} KB in {} ms", status.trim_start_matches("HTTP/1.1 "), body.len() / 1024, ms);
+            let code = status.split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
+            let note = format!("{}, {} KB in {} ms", code, body.len() / 1024, ms);
             if text.contains("<html") || text.contains("<p") || text.contains("<body") {
                 (html::parse(&text), note)
             } else {
@@ -255,6 +263,7 @@ pub fn run(start: String) {
             pending.reverse(); // so pop takes them in page order
             lines = layout(&page, cols, &pics);
             top = 0;
+            focus = None;
             reload = false;
             let t = if page.title.is_empty() { url.clone() } else { page.title.clone() };
             win.set_title(&format!("{} - Reader", t.chars().take(40).collect::<String>()));
@@ -316,6 +325,7 @@ pub fn run(start: String) {
             let src = page.blocks[bi].image.clone().unwrap_or_default();
             pics.insert(bi, picture(&url, &src));
             lines = layout(&page, cols, &pics);
+            focus = None; // line numbers moved
             continue;
         }
         let Some(ev) = win.wait(1000) else { continue };
