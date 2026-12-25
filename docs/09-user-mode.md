@@ -82,7 +82,7 @@ The allocator in `user/src/heap.rs` sits on top. Blocks up to 2 KiB come from fr
 
 ## Input and arguments
 
-The terminal works like a terminal in cooked mode while a program runs: it echoes and edits the line itself and hands it over on Enter, and Ctrl+D closes the input. `read` sleeps in 10 ms steps until there is input. A program can also be the last stage of a pipeline (`cat notes.txt | sort | uniq -c`): the shell runs the built-in stages first and starts the program with their output as its whole input, already closed. Output redirection with `>` and `>>` works for programs too; the terminal writes the output to the file when the program exits.
+The terminal works like a terminal in cooked mode while a program runs: it echoes and edits the line itself and hands it over on Enter, and Ctrl+D closes the input. `read` sleeps in 10 ms steps until there is input. A program can also be a stage of a pipeline (`cat notes.txt | sort | uniq -c`): the shell gives it the previous stage's output as its whole input, already closed. As the last stage it runs in the foreground; earlier in the pipeline the terminal waits for it to finish and passes what it wrote to the next stage, so `http example.com | wc` works. Output redirection with `>` and `>>` works for programs too; the terminal writes the output to the file when the program exits.
 
 ## Floating point
 
@@ -177,7 +177,7 @@ way it shares any open file. The descriptor's `Drop` closes the
 connection, so a program that crashes doesn't leave it open.
 
 The user program `http` is built on it: `http -i example.com` prints the
-headers and body, and in `sh`, `http example.com | wc` counts the page. In the
+headers and body, and `http example.com | wc` counts the page. In the
 browser, v86's network adapter turns the connection into a `fetch`, so
 the same CORS rules as Reader apply, and a site that refuses gives an
 HTTP 502 from the adapter.

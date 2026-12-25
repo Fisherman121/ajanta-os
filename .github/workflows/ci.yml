@@ -106,6 +106,11 @@ jobs:
           node test/boot.mjs build/ajanta.img --timeout 240 --until "ACTIONS DONE"
           --do "click:55,40;;type:bench > b.txt\n;;wait:20000"
           --disk-has "fork, exit and wait"
+      - name: A program can sit in the middle of a terminal pipeline
+        run: >
+          node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
+          --do "click:55,40;;type:cat /etc/motd | uniq -c | grep Type > u.txt\n;;wait:3000"
+          --disk-has "     1 This file is"
       - name: Get an address by DHCP and ping the gateway
         run: >
           node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
