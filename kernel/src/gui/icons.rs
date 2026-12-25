@@ -173,3 +173,22 @@ pub const PAINT: Art = [
     ".#######++++++..",
     "................",
 ];
+
+pub const READER: Art = [
+    "................",
+    "....########....",
+    "..##wwwwwwww##..",
+    ".#ww#wwwwww#ww#.",
+    ".#ww#wwwwww#ww#.",
+    "#oooooooooooooo#",
+    "#www#wwwwww#www#",
+    "#www#wwwwww#www#",
+    "#oooooooooooooo#",
+    ".#ww#wwwwww#ww#.",
+    ".#ww#wwwwww#ww#.",
+    "..##wwwwwwww##..",
+    "....########....",
+    "................",
+    "................",
+    "................",
+];

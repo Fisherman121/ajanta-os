@@ -64,6 +64,7 @@ pub fn command(w: &[alloc::string::String], o: &mut String, cwd: &str) -> Result
             }
         }
         "dmesg" => o.push_str(crate::log::contents()),
+        "read" => super::reader::open(arg(1).map(String::from)),
         "open" => {
             let name = arg(1).ok_or("usage: open <app>")?;
             let app = super::APPS.iter().find(|a| a.name.eq_ignore_ascii_case(name))
