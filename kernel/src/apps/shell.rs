@@ -186,6 +186,7 @@ impl Shell {
                 v.sort();
                 for l in v { o.push_str(l); o.push('\n'); }
             }
+            "edit" => super::editor::open(arg(1).map(|f| self.path(f))),
             "history" => for (i, h) in self.history.iter().enumerate() { let _ = writeln!(o, "{:4}  {}", i + 1, h); },
             _ => return super::sysinfo::command(w, &mut o).map(|_| o),
         }
