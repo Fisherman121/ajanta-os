@@ -13,6 +13,78 @@ pub const READ_FILE: u32 = 5;
 pub const YIELD: u32 = 6;
 pub const TIME: u32 = 7;
 pub const FREE_MEMORY: u32 = 8;
+pub const WIN_OPEN: u32 = 9;
+pub const WIN_DRAW: u32 = 10;
+pub const WIN_EVENT: u32 = 11;
+
+/// Windows opened by user programs, by owning task. The compositor drops
+/// a window when its task ends; the handle here is dropped on the next open.
+static WINDOWS: crate::sync::IrqLock<alloc::vec::Vec<(u32, crate::gui::wm::Win)>> =
+    crate::sync::IrqLock::new(alloc::vec::Vec::new());
+
+fn win_open(w: u32, h: u32, title: &str) -> i32 {
+    if !(16..=760).contains(&w) || !(16..=520).contains(&h) {
+        return -22; // EINVAL
+    }
+    let me = crate::task::current_id();
+    let dead: alloc::vec::Vec<_> = {
+        let mut list = WINDOWS.lock();
+        let (gone, keep): (alloc::vec::Vec<_>, alloc::vec::Vec<_>) =
+            core::mem::take(&mut *list).into_iter().partition(|(t, _)| !crate::task::exists(*t));
+        *list = keep;
+        gone
+    };
+    drop(dead); // closes those windows outside the lock
+    let win = crate::gui::wm::Win::new(title, w as i32, h as i32);
+    let id = win.id as i32;
+    WINDOWS.lock().push((me, win));
+    id
+}
+
+fn with_window<R>(id: u32, f: impl FnOnce(&crate::gui::wm::Win) -> R) -> Option<R> {
+    let me = crate::task::current_id();
+    let list = WINDOWS.lock();
+    list.iter().find(|(t, w)| *t == me && w.id == id).map(|(_, w)| f(w))
+}
+
+/// Copies a whole frame of 32-bit pixels from the program into its window.
+fn win_draw(id: u32, ptr: u32, len: u32) -> i32 {
+    let Some((w, h)) = with_window(id, |win| win.size()) else { return -9 };
+    let bytes = (w * h * 4) as u32;
+    let Some((p, _)) = user_range(ptr, len.min(bytes)).filter(|_| len >= bytes) else { return EFAULT };
+    let src = unsafe { core::slice::from_raw_parts(p as *const u32, (w * h) as usize) };
+    with_window(id, |win| win.draw(|c| c.px.copy_from_slice(src)));
+    0
+}
+
+/// Writes the next event as four u32s: kind, a, b, c. Returns 1, or 0 if none.
+fn win_event(id: u32, out: u32) -> i32 {
+    use crate::gui::wm::Event;
+    use crate::keyboard::Key;
+    let Some((p, _)) = user_range(out, 16) else { return EFAULT };
+    let Some(ev) = with_window(id, |win| win.poll()) else { return -9 };
+    let rec: [u32; 4] = match ev {
+        None => return 0,
+        Some(Event::Key(k)) => {
+            let code = match k.key {
+                Key::Char(c) => c as u32,
+                Key::Enter => 10,
+                Key::Backspace => 8,
+                Key::Escape => 27,
+                Key::Up => 0x100, Key::Down => 0x101, Key::Left => 0x102, Key::Right => 0x103,
+                _ => 0,
+            };
+            [1, code, 0, 0]
+        }
+        Some(Event::Down { x, y, right }) => [2, x as u32, y as u32, right as u32],
+        Some(Event::Up { x, y }) => [3, x as u32, y as u32, 0],
+        Some(Event::Drag { x, y }) => [4, x as u32, y as u32, 0],
+        Some(Event::Wheel(d)) => [6, d as u32, 0, 0],
+        Some(Event::Close) => [5, 0, 0, 0],
+    };
+    unsafe { core::ptr::copy_nonoverlapping(rec.as_ptr() as *const u8, p, 16) };
+    1
+}
 
 const EFAULT: i32 = -14;
 const ENOENT: i32 = -2;
@@ -75,6 +147,15 @@ pub fn dispatch(f: &mut Frame) {
         }
         TIME => crate::drivers::rtc::local_now().to_unix() as i32,
         FREE_MEMORY => (crate::mm::frame::stats().0 * 4) as i32,
+        WIN_OPEN => match user_range(c, f.esi) {
+            Some((p, n)) => {
+                let t = unsafe { core::slice::from_raw_parts(p, n.min(40)) };
+                win_open(a, b, core::str::from_utf8(t).unwrap_or("program"))
+            }
+            None => EFAULT,
+        },
+        WIN_DRAW => win_draw(a, b, c),
+        WIN_EVENT => win_event(a, b),
         _ => -38, // ENOSYS
     };
     f.eax = r as u32;
