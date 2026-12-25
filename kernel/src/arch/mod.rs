@@ -56,3 +56,7 @@ pub fn halt_forever() -> ! {
         unsafe { asm!("cli; hlt", options(nomem, nostack)) }
     }
 }
+
+pub mod gdt;
+pub mod idt;
+pub mod pic;
