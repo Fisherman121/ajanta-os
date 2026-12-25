@@ -32,6 +32,11 @@ jobs:
         run: >
           node test/boot.mjs build/ajanta.img --timeout 180 --until "user task"
           --do "click:55,40;;type:hello\n;;wait:800;;type:fault\n"
+      - name: A crashing program gets a backtrace with function names
+        run: >
+          node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
+          --do "click:55,40;;type:fault > f.txt\n;;wait:2500"
+          --disk-has "called from fault::read_header"
       - name: Check the user heap, typed input and pipes into a program
         run: >
           node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"

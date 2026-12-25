@@ -128,6 +128,17 @@ Ctrl+C in Terminal used to end the program at once. A program can now install a 
 
 The `fault` program reads address `0x00100000`, where the kernel lives. That page is present but supervisor-only, so the CPU raises a page fault with error code 5 (present, user mode, read). The handler sees from the saved CS that the fault came from ring 3, writes a message to the program's pipe and ends the task. Its address space is freed when the task is reaped.
 
+The message includes a backtrace with function names:
+
+```
+page fault at 0x4000002b (address 0x00100000): program stopped
+  in fault::peek+0x3
+  called from fault::read_header+0x17
+  called from _start+0x58
+```
+
+User programs are built with frame pointers, so every frame starts with the caller's `EBP` and, above it, the return address. The kernel follows that chain up the user stack, checking each step is mapped, word aligned and moving upwards, and looks each address up in the `.symtab` section of the program's ELF file on disk (`kernel/src/symbols.rs`). Names are demangled from both of Rust's schemes, the legacy `_ZN...E` one and the newer v0 `_R...` one, for plain paths. Functions that the compiler inlined do not get a frame of their own, which is why `main` does not appear above: it was inlined into `_start`.
+
 ## The user runtime
 
 `user/` is a separate crate built for the same i586 target and linked at 1 GiB. `user/src/lib.rs` provides the system call wrappers, `print!`/`println!` on top of `write`, a panic handler that exits with code 101, and the memory functions. LLVM reserves `EBX` and `ESI` and will not let inline assembly name them, so the wrapper loads those two from memory through `EDI` after pushing them. (A first version swapped them in with two `xchg` instructions; the register allocator could pick `EBX` for the other operand, which silently scrambled the arguments.)
@@ -143,4 +154,5 @@ The `fault` program reads address `0x00100000`, where the kernel lives. That pag
 - *Why a futex rather than a kernel mutex?* The common case, a free lock, never enters the kernel. The kernel only provides sleeping and waking on an address, and the lock itself lives in user memory.
 - *What stops a lost wake-up?* `futex_wait` compares the word with the expected value after interrupts are off and before sleeping. If the holder released in between, the value differs and the call returns at once.
 - *Where is a signal delivered, and why there?* On the way back to user mode, with interrupts off. That is the one point where the kernel holds the complete user state in the interrupt frame and nothing of its own is in the middle of being done.
+- *Why do backtraces need frame pointers?* Without them the stack holds return addresses but nothing that says where each frame starts; a debugger then needs unwind tables (DWARF CFI), which the kernel would have to parse.
 - *How does the child know it is the child?* Its saved EAX was set to 0 before it was resumed; the parent's EAX gets the child's id.
