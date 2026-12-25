@@ -1,10 +1,11 @@
-//! Paint: draw with the mouse or a finger, save as a PPM image on AjFS.
+//! Paint: draw with the mouse or a finger, save as a PNG image on AjFS,
+//! compressed by Ajanta's own DEFLATE encoder.
 use crate::fs;
 use crate::gui::canvas::Canvas;
 use crate::gui::ui::{self, Button, BAR};
 use crate::gui::wm::{Event, Win};
 use crate::gui::*;
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String};
 
 const PW: i32 = 480;
 const PH: i32 = 300;
@@ -16,38 +17,19 @@ pub fn open(path: Option<String>) {
     crate::task::spawn("paint", move || run(path));
 }
 
-/// PPM (P6): a short text header, then 3 bytes per pixel.
-fn encode(p: &Canvas) -> Vec<u8> {
-    let mut out = format!("P6\n{} {}\n255\n", p.w, p.h).into_bytes();
-    for px in &p.px {
-        out.extend_from_slice(&[(px >> 16) as u8, (px >> 8) as u8, *px as u8]);
+/// Loads a picture into the canvas: pixel for pixel if it is the same
+/// size, otherwise scaled to fit and centred.
+fn load(data: &[u8], into: &mut Canvas) -> Result<(), &'static str> {
+    let img = crate::image::decode(data)?;
+    if (img.w as i32, img.h as i32) == (into.w, into.h) {
+        for (d, s) in into.px.iter_mut().zip(img.px.iter()) {
+            *d = s & 0xFFFFFF;
+        }
+    } else {
+        let (w, h) = img.fit(into.w as usize, into.h as usize);
+        img.draw(into, (into.w - w as i32) / 2, (into.h - h as i32) / 2, w, h);
     }
-    out
-}
-
-fn decode(data: &[u8], into: &mut Canvas) -> bool {
-    // Header: "P6", width, height, max value, each separated by whitespace.
-    let mut fields = Vec::new();
-    let mut i = 0;
-    while fields.len() < 4 && i < data.len() {
-        while i < data.len() && data[i].is_ascii_whitespace() { i += 1 }
-        let start = i;
-        while i < data.len() && !data[i].is_ascii_whitespace() { i += 1 }
-        fields.push(core::str::from_utf8(&data[start..i]).unwrap_or(""));
-    }
-    i += 1;
-    let num = |s: &str| s.parse::<i32>().unwrap_or(0);
-    if fields.len() < 4 || fields[0] != "P6" || num(fields[1]) != into.w || num(fields[2]) != into.h || num(fields[3]) != 255 {
-        return false;
-    }
-    let body = &data[i.min(data.len())..];
-    if body.len() < (into.w * into.h * 3) as usize {
-        return false;
-    }
-    for (n, px) in into.px.iter_mut().enumerate() {
-        *px = (body[n * 3] as u32) << 16 | (body[n * 3 + 1] as u32) << 8 | body[n * 3 + 2] as u32;
-    }
-    true
+    Ok(())
 }
 
 fn dab(p: &mut Canvas, x: i32, y: i32, size: i32, c: u32) {
@@ -69,12 +51,14 @@ fn stroke(p: &mut Canvas, (x0, y0): (i32, i32), (x1, y1): (i32, i32), size: i32,
 }
 
 pub fn run(path: Option<String>) {
-    let path = path.unwrap_or_else(|| String::from("/home/guest/drawing.ppm"));
+    let path = path.unwrap_or_else(|| String::from("/home/guest/pictures/drawing.png"));
     let win = Win::new("Paint", PW + PAD * 2, PH + BAR + PAD * 2 + 20);
     let mut pic = Canvas::new(PW, PH, WHITE);
     let mut note = match fs::read(&path) {
-        Ok(data) if decode(&data, &mut pic) => format!("Opened {}", path),
-        Ok(_) => format!("{} is not a {}x{} PPM image", path, PW, PH),
+        Ok(data) => match load(&data, &mut pic) {
+            Ok(()) => format!("Opened {}", path),
+            Err(e) => format!("{}: {}", path, e),
+        },
         Err(_) => String::from("Draw with the mouse or a finger"),
     };
     let [save, clear] = Button::row(PW + PAD * 2 - 112, 4, ["Save", "Clear"]);
@@ -116,8 +100,16 @@ pub fn run(path: Option<String>) {
             Event::Down { x, y, .. } => {
                 if y < BAR {
                     if save.hit(x, y) {
-                        note = match fs::write(&path, &encode(&pic)) {
-                            Ok(()) => { modified = false; format!("Saved {} ({} KB)", path, PW * PH * 3 / 1024) }
+                        // Saving to a .ppm name keeps the old format.
+                        let file = if path.ends_with(".ppm") {
+                            let mut out = format!("P6\n{} {}\n255\n", PW, PH).into_bytes();
+                            out.extend(pic.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+                            out
+                        } else {
+                            crate::image::png::encode(PW as usize, PH as usize, &pic.px)
+                        };
+                        note = match fs::write(&path, &file) {
+                            Ok(()) => { modified = false; format!("Saved {} ({} bytes)", path, file.len()) }
                             Err(e) => format!("Could not save: {}", e),
                         };
                     } else if clear.hit(x, y) {
