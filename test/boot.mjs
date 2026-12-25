@@ -37,11 +37,16 @@ const emu = new V86({
 
 let log = "";
 let done = false;
+let ready = false;
 emu.add_listener("serial0-output-byte", (b) => {
     const c = String.fromCharCode(b);
     if (c !== "\r") process.stdout.write(c);
     log += c;
-    if (!done && log.includes(until)) {
+    if (!ready && log.includes("AJANTA READY")) {
+        ready = true;
+        if (keys) sendKeys();
+    }
+    if (!done && ready && log.includes(until)) {
         done = true;
         finish(0);
     }
@@ -60,13 +65,15 @@ function png(w, h, rgba) {
     return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }
 
-async function finish(code) {
-    if (keys) {
-        for (const part of keys.split("|")) {
-            emu.keyboard_send_text(part.replace(/\\n/g, "\n"));
-            await new Promise((r) => setTimeout(r, 1500));
-        }
+// Parts separated by | are typed 1.5 s apart.
+async function sendKeys() {
+    for (const part of keys.split("|")) {
+        await new Promise((r) => setTimeout(r, 1500));
+        emu.keyboard_send_text(part.replace(/\\n/g, "\n"));
     }
+}
+
+async function finish(code) {
     if (shot) {
         await new Promise((r) => setTimeout(r, 1500));
         const vga = emu.v86.cpu.devices.vga;
