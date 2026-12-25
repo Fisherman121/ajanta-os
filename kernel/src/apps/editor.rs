@@ -5,7 +5,7 @@ use crate::gui::ui::{self, Button, BAR};
 use crate::gui::wm::{Event, Win};
 use crate::gui::*;
 use crate::keyboard::Key;
-use alloc::{format, string::{String, ToString}, vec, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 
 const GUTTER: i32 = 40;
 
@@ -112,6 +112,22 @@ impl Doc {
         }
     }
 
+    fn is_basic(&self) -> bool {
+        self.path.as_deref().is_some_and(|p| p.ends_with(".bas"))
+    }
+
+    /// Saves the program and runs it with `basic` in a new Terminal.
+    fn run(&mut self) {
+        self.save();
+        if self.modified {
+            return; // the save failed and its note says why
+        }
+        if let Some(p) = &self.path {
+            super::terminal::open_running(format!("basic {}", p));
+            self.note = "Running in Terminal. Ctrl+R runs it again".into();
+        }
+    }
+
     fn title(&self) -> String {
         let name = self.path.as_deref().map(|p| fs::path::split(p).1).unwrap_or("untitled");
         format!("{}{} - Editor", name, if self.modified { " *" } else { "" })
@@ -125,12 +141,13 @@ pub fn run(path: Option<String>) {
     let mut d = Doc {
         lines: text.split('\n').map(|s| s.replace('\t', "    ")).collect(),
         row: 0, col: 0, top: 0, left: 0, modified: false, path,
-        note: "Ctrl+S saves".to_string(),
+        note: String::new(),
     };
     if d.lines.is_empty() {
         d.lines = vec![String::new()];
     }
-    let [save] = Button::row(8, 4, ["Save"]);
+    d.note = if d.is_basic() { "Ctrl+S saves, Ctrl+R runs".into() } else { "Ctrl+S saves".into() };
+    let [save, run] = Button::row(8, 4, ["Save", "Run"]);
     let rows = ((h - BAR - 20 - 8) / CH) as usize;
     let cols = ((w - GUTTER - 12) / CW) as usize;
     let mut closing = false;
@@ -144,8 +161,13 @@ pub fn run(path: Option<String>) {
             c.clear(WHITE);
             ui::toolbar(c);
             save.draw(c, d.modified || d.path.is_none());
+            let mut x = save.x + save.w + 12;
+            if d.is_basic() {
+                run.draw(c, true);
+                x = run.x + run.w + 12;
+            }
             let name = d.path.clone().unwrap_or_else(|| "not saved yet".into());
-            c.text(save.x + save.w + 12, 7, &name, GRAY);
+            c.text(x, 7, &name, GRAY);
             c.fill(0, BAR, GUTTER - 6, h - BAR - 20, PAPER);
             for i in 0..rows {
                 let n = d.top + i;
@@ -171,10 +193,13 @@ pub fn run(path: Option<String>) {
                 d.note = "Unsaved changes. Close again to discard them.".into();
             }
             Event::Key(k) if k.ctrl && k.key == Key::Char(b's') => d.save(),
+            Event::Key(k) if k.ctrl && k.key == Key::Char(b'r') && d.is_basic() => d.run(),
             Event::Key(k) => { d.key(k); closing = false; }
             Event::Down { x, y, .. } => {
                 if save.hit(x, y) {
                     d.save();
+                } else if run.hit(x, y) && d.is_basic() {
+                    d.run();
                 } else if y > BAR && y < h - 20 {
                     d.row = (d.top + ((y - BAR - 4) / CH).max(0) as usize).min(d.lines.len() - 1);
                     d.col = (d.left + ((x - GUTTER + CW / 2) / CW).max(0) as usize).min(d.lines[d.row].len());
