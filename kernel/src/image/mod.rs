@@ -1,4 +1,5 @@
 //! Image files: PNG, baseline JPEG and PPM, decoded from scratch.
+pub mod deflate;
 pub mod inflate;
 pub mod jpeg;
 pub mod png;
