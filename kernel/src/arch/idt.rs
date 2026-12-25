@@ -101,5 +101,7 @@ fn exception(f: &mut Frame) {
         return;
     }
     kprintln!("exception {} ({}) at eip {:#010x}, error {:#x}, cr2 {:#010x}", f.vector, name, f.eip, f.err, cr2);
-    crate::task::fault(name, f.eip, cr2, f.cs & 3 == 3);
+    let user = f.cs & 3 == 3;
+    let trace = if user { crate::symbols::user_backtrace(f.eip, f.ebp) } else { alloc::string::String::new() };
+    crate::task::fault(name, f.eip, cr2, user, &trace);
 }

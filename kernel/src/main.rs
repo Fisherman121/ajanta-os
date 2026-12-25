@@ -21,6 +21,7 @@ mod serial;
 mod keyboard;
 mod process;
 mod sync;
+mod symbols;
 mod syscall;
 mod task;
 mod time;

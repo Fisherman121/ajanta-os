@@ -453,11 +453,11 @@ pub fn user_pages(id: u32) -> Option<usize> {
 }
 
 /// A CPU exception in a task ends that task instead of the whole system.
-pub fn fault(name: &str, eip: u32, addr: u32, user: bool) {
+pub fn fault(name: &str, eip: u32, addr: u32, user: bool, trace: &str) {
     let id = current_id();
     if user {
         if let Some(p) = current_pipe() {
-            let msg = alloc::format!("\n{} at {:#010x} (address {:#010x}): program stopped\n", name, eip, addr);
+            let msg = alloc::format!("\n{} at {:#010x} (address {:#010x}): program stopped\n{}", name, eip, addr, trace);
             p.lock().text.push_str(&msg);
         }
         kprintln!("user task {} stopped: {} at {:#010x}", id, name, eip);
