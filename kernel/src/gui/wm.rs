@@ -111,7 +111,7 @@ impl Win {
         wm.next_id += 1;
         let step = wm.cascade;
         wm.cascade = (wm.cascade + 1) % 6;
-        let x = ((super::W - w) / 2 + 40 + step * 24).clamp(4, (super::W - w - 4).max(4));
+        let x = ((super::W - w) / 2 + 60 + step * 24).clamp(4, (super::W - w - 4).max(4));
         let y = ((super::H - super::TASKBAR - h) / 2 - 40 + step * 24).clamp(super::TITLE + 4, (super::H - super::TASKBAR - h).max(super::TITLE + 4));
         wm.windows.push(Window {
             id, title: title.into(), x, y, canvas: canvas.clone(), owner: crate::task::current_id(),

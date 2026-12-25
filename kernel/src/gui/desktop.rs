@@ -7,8 +7,14 @@ use alloc::{format, vec::Vec};
 
 const ICON_X: i32 = 20;
 const ICON_Y: i32 = 18;
-const ICON_STEP: i32 = 74;
+const ICON_STEP: i32 = 70;
 const ICON_W: i32 = 72;
+const PER_COLUMN: usize = ((H - TASKBAR - ICON_Y) / ICON_STEP) as usize;
+
+/// Top-left corner of icon `i`; icons fill a column, then the next.
+fn icon_pos(i: usize) -> (i32, i32) {
+    (ICON_X + (i / PER_COLUMN) as i32 * (ICON_W + 8), ICON_Y + (i % PER_COLUMN) as i32 * ICON_STEP)
+}
 
 /// Paper with a faint dot grid and the app icons, drawn once at start.
 pub fn background() -> Canvas {
@@ -19,11 +25,11 @@ pub fn background() -> Canvas {
         }
     }
     for (i, app) in APPS.iter().enumerate() {
-        let y = ICON_Y + i as i32 * ICON_STEP;
-        c.fill(ICON_X, y - 2, ICON_W, 62, PAPER);
-        c.picture(ICON_X + (ICON_W - 32) / 2, y, app.icon, 2);
+        let (x, y) = icon_pos(i);
+        c.fill(x, y - 2, ICON_W, 62, PAPER);
+        c.picture(x + (ICON_W - 32) / 2, y, app.icon, 2);
         let tw = app.name.len() as i32 * canvas::CW;
-        c.text(ICON_X + (ICON_W - tw) / 2, y + 40, app.name, INK);
+        c.text(x + (ICON_W - tw) / 2, y + 40, app.name, INK);
     }
     let note = "Ajanta 0.1, written from scratch";
     c.text(W - 12 - note.len() as i32 * 8, H - TASKBAR - 22, note, GRAY);
@@ -32,8 +38,8 @@ pub fn background() -> Canvas {
 
 pub fn icon_at(x: i32, y: i32) -> Option<usize> {
     (0..APPS.len()).find(|&i| {
-        let iy = ICON_Y + i as i32 * ICON_STEP;
-        x >= ICON_X && x < ICON_X + ICON_W && y >= iy - 2 && y < iy + 60
+        let (ix, iy) = icon_pos(i);
+        x >= ix && x < ix + ICON_W && y >= iy - 2 && y < iy + 60
     })
 }
 
