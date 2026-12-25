@@ -1,4 +1,4 @@
-//! Text editor. Ctrl+S saves to the AjFS disk.
+//! Text editor. Ctrl+S saves to the AjFS disk, Ctrl+F finds text.
 use crate::fs;
 use crate::gui::canvas::{CH, CW};
 use crate::gui::ui::{self, Button, BAR};
@@ -22,6 +22,8 @@ struct Doc {
     modified: bool,
     path: Option<String>,
     note: String,
+    /// The text being searched for while Ctrl+F is active.
+    find: Option<String>,
 }
 
 impl Doc {
@@ -112,6 +114,10 @@ impl Doc {
         }
     }
 
+    fn help(&self) -> String {
+        if self.is_basic() { "Ctrl+S saves, Ctrl+F finds, Ctrl+R runs".into() } else { "Ctrl+S saves, Ctrl+F finds".into() }
+    }
+
     fn is_basic(&self) -> bool {
         self.path.as_deref().is_some_and(|p| p.ends_with(".bas"))
     }
@@ -125,6 +131,54 @@ impl Doc {
         if let Some(p) = &self.path {
             super::terminal::open_running(format!("basic {}", p));
             self.note = "Running in Terminal. Ctrl+R runs it again".into();
+        }
+    }
+
+    /// Moves the cursor to the next match of the search after the cursor,
+    /// wrapping round to the top. Case is ignored.
+    fn find_next(&mut self) {
+        let Some(q) = self.find.as_ref().map(|q| q.to_ascii_lowercase()) else { return };
+        if q.is_empty() {
+            return;
+        }
+        let n = self.lines.len();
+        for step in 0..=n {
+            let row = (self.row + step) % n;
+            let line = self.lines[row].to_ascii_lowercase();
+            // On the cursor's own line, look past the cursor first; the
+            // last step comes back to it and looks from the start.
+            let from = if step == 0 { (self.col + 1).min(line.len()) } else { 0 };
+            if let Some(i) = line.get(from..).and_then(|l| l.find(&q)) {
+                self.row = row;
+                self.col = from + i;
+                self.note = format!("Find: {}    Enter for next, Esc to stop", self.find.as_deref().unwrap_or(""));
+                return;
+            }
+        }
+        self.note = format!("Find: {}    not found", self.find.as_deref().unwrap_or(""));
+    }
+
+    /// Handles a key while finding: typing narrows the search, Enter goes
+    /// to the next match and Esc stops.
+    fn find_key(&mut self, k: crate::keyboard::KeyEvent) {
+        let Some(q) = self.find.as_mut() else { return };
+        match k.key {
+            Key::Escape => {
+                self.find = None;
+                self.note = self.help();
+                return;
+            }
+            Key::Enter => {}
+            Key::Backspace => { q.pop(); }
+            Key::Char(c) if !k.ctrl => q.push(c as char),
+            _ => return,
+        }
+        if k.key == Key::Enter {
+            self.find_next();
+        } else {
+            // Search as you type, starting from the current match.
+            self.col = self.col.saturating_sub(1);
+            self.find_next();
         }
     }
 
@@ -142,11 +196,12 @@ pub fn run(path: Option<String>) {
         lines: text.split('\n').map(|s| s.replace('\t', "    ")).collect(),
         row: 0, col: 0, top: 0, left: 0, modified: false, path,
         note: String::new(),
+        find: None,
     };
     if d.lines.is_empty() {
         d.lines = vec![String::new()];
     }
-    d.note = if d.is_basic() { "Ctrl+S saves, Ctrl+R runs".into() } else { "Ctrl+S saves".into() };
+    d.note = d.help();
     let [save, run] = Button::row(8, 4, ["Save", "Run"]);
     let rows = ((h - BAR - 20 - 8) / CH) as usize;
     let cols = ((w - GUTTER - 12) / CW) as usize;
@@ -180,6 +235,19 @@ pub fn run(path: Option<String>) {
                 // Draw runs of one colour; the colours are worked out for
                 // the whole line so a word cut by scrolling keeps its own.
                 let colours = super::highlight::colours(line, lang);
+                // Mark matches of the search under the text.
+                if let Some(q) = d.find.as_ref().filter(|q| !q.is_empty()) {
+                    let (low, q) = (line.to_ascii_lowercase(), q.to_ascii_lowercase());
+                    let mut at = 0;
+                    while let Some(i) = low[at..].find(&q) {
+                        let s = at + i;
+                        let (a, b) = (s.max(d.left), (s + q.len()).min(d.left + cols));
+                        if a < b {
+                            c.fill(GUTTER + (a - d.left) as i32 * CW, y, (b - a) as i32 * CW, CH, ACCENT_SOFT);
+                        }
+                        at = s + q.len();
+                    }
+                }
                 let chars: Vec<char> = line.chars().collect();
                 let (from, to) = (d.left.min(chars.len()), (d.left + cols).min(chars.len()));
                 let mut k = from;
@@ -207,6 +275,11 @@ pub fn run(path: Option<String>) {
                 d.note = "Unsaved changes. Close again to discard them.".into();
             }
             Event::Key(k) if k.ctrl && k.key == Key::Char(b's') => d.save(),
+            Event::Key(k) if k.ctrl && k.key == Key::Char(b'f') => {
+                d.find = Some(String::new());
+                d.note = "Find: type text, Enter for next, Esc to stop".into();
+            }
+            Event::Key(k) if d.find.is_some() => d.find_key(k),
             Event::Key(k) if k.ctrl && k.key == Key::Char(b'r') && d.is_basic() => d.run(),
             Event::Key(k) => { d.key(k); closing = false; }
             Event::Down { x, y, .. } => {
