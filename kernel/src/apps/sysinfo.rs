@@ -1,0 +1,70 @@
+//! Shell commands that look at the system rather than at files.
+use crate::drivers::{pci, rtc};
+use alloc::{format, string::String};
+use core::fmt::Write;
+
+pub fn command(w: &[alloc::string::String], o: &mut String) -> Result<(), String> {
+    let arg = |i: usize| w.get(i).map(|s| s.as_str());
+    match w[0].as_str() {
+        "ps" => {
+            let _ = writeln!(o, "  ID  STATE     CPU(s)  NAME");
+            for t in crate::task::list() {
+                let _ = writeln!(o, "{:4}  {:<8}  {:>6}  {}", t.id, format!("{:?}", t.state).to_lowercase(),
+                                 t.cpu_ticks / crate::time::HZ, t.name);
+            }
+        }
+        "kill" => {
+            let id: u32 = arg(1).and_then(|s| s.parse().ok()).ok_or("usage: kill <id>")?;
+            if !crate::task::kill(id) {
+                return Err(format!("no task {}", id));
+            }
+        }
+        "spin" => {
+            let id = crate::task::spawn("spin", || {
+                let mut x: u32 = 1;
+                loop { x = x.wrapping_mul(1_103_515_245).wrapping_add(12345); core::hint::black_box(x); }
+            });
+            let _ = writeln!(o, "started busy task {} (stop it with: kill {})", id, id);
+        }
+        "mem" => {
+            let (free, total) = crate::mm::frame::stats();
+            let h = crate::mm::heap::HEAP.lock();
+            let _ = writeln!(o, "physical  {} KiB used of {} KiB ({} frames free)", (total - free) * 4, total * 4, free);
+            let _ = writeln!(o, "heap      {} KiB in use, {} KiB mapped", h.in_use / 1024, h.size() / 1024);
+        }
+        "df" => {
+            let (used, total) = crate::fs::usage();
+            let _ = writeln!(o, "AjFS on ata0: {} KiB used of {} KiB ({}%)", used, total, used * 100 / total.max(1));
+        }
+        "uptime" => {
+            let s = crate::time::uptime_ms() / 1000;
+            let _ = writeln!(o, "up {}:{:02}:{:02}, {} tasks", s / 3600, s / 60 % 60, s % 60, crate::task::list().len());
+        }
+        "date" => {
+            let t = rtc::local_now();
+            let off = rtc::utc_offset_min();
+            let _ = writeln!(o, "{}-{:02}-{:02} {:02}:{:02}:{:02} UTC{}{:02}:{:02}", t.year, t.month, t.day,
+                             t.hour, t.minute, t.second, if off < 0 { '-' } else { '+' }, off.abs() / 60, off.abs() % 60);
+        }
+        "uname" => {
+            let v = crate::arch::cpu_vendor();
+            let _ = writeln!(o, "Ajanta 0.1 i586 ({})", core::str::from_utf8(&v).unwrap_or("?"));
+        }
+        "lspci" => {
+            for d in pci::devices() {
+                let _ = writeln!(o, "{:02x}:{:02x}.{} {:04x}:{:04x}  {}", d.bus, d.slot, d.func, d.vendor, d.device,
+                                 pci::class_name(d.class, d.subclass));
+            }
+        }
+        "dmesg" => o.push_str(crate::log::contents()),
+        "open" => {
+            let name = arg(1).ok_or("usage: open <app>")?;
+            let app = super::APPS.iter().find(|a| a.name.eq_ignore_ascii_case(name))
+                .ok_or_else(|| format!("no app called {}", name))?;
+            (app.launch)();
+        }
+        "reboot" => crate::arch::reboot(),
+        _ => return Err(String::from("command not found (try: help)")),
+    }
+    Ok(())
+}
