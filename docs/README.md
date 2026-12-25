@@ -15,5 +15,6 @@ with the questions an interviewer is likely to ask about that part.
 10. [Networking](10-network.md)
 11. [Pictures: PNG and JPEG from scratch](11-images.md)
 12. [Bugs worth telling](12-bugs.md)
+13. [Measuring it](13-measuring.md)
 
 The same files are on the OS's disk under `/docs`.
