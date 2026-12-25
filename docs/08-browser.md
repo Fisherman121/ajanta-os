@@ -14,7 +14,7 @@ Files: `web/`, `test/boot.mjs`, `.github/workflows/ci.yml`
 
 ## Keeping files
 
-v86 writes disk sectors straight into the `ArrayBuffer` it was given. After each write (the `ide-write-end` event) the page waits 1.5 seconds and stores the file system region (everything from LBA 2048) in IndexedDB. On the next visit it restores that region into a fresh image. The bootloader and kernel always come from the fresh image, so a new release boots its own kernel with the visitor's files.
+v86 writes disk sectors straight into the `ArrayBuffer` it was given. After each write (the `ide-write-end` event) the page waits 1.5 seconds and stores the file system region (everything from LBA 2048) in IndexedDB. On the next visit it restores that region into a fresh image. The bootloader and kernel always come from the fresh image. The saved region is used only if it was saved from the same release: the page keeps an FNV-1a hash of the file system as shipped next to it, and when a new release changes that hash it boots the new disk and says so. Restoring an old disk under a new kernel would hide the programs and files the release added, and could hand the kernel an older disk format.
 
 ## Phones
 
