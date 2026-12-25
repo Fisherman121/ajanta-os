@@ -60,3 +60,14 @@ pub fn present_rows(pixels: &[u32], y0: usize, y1: usize) {
         }
     }
 }
+
+/// Writes one pixel straight to the screen (used for the mouse pointer).
+pub fn put(x: i32, y: i32, c: u32) {
+    if x >= 0 && y >= 0 && (x as usize) < WIDTH && (y as usize) < HEIGHT {
+        unsafe {
+            if !FB.is_null() {
+                FB.add(y as usize * WIDTH + x as usize).write_volatile(c);
+            }
+        }
+    }
+}
