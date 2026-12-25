@@ -7,6 +7,7 @@
 //! mapped one 4 KiB page at a time through `map`.
 use super::{frame, PAGE};
 use crate::sync::IrqLock;
+use core::sync::atomic::AtomicUsize;
 
 const PRESENT: u32 = 1;
 const WRITE: u32 = 2;
@@ -122,13 +123,17 @@ fn active_dir() -> usize {
 /// the 1-2 GiB range belongs to the process.
 pub struct AddressSpace {
     dir: usize, // physical address of the page directory
+    /// The program's heap runs from `heap_start` to `brk`. Pages in it
+    /// are only mapped when first touched (see `process::lazy_fault`).
+    pub heap_start: AtomicUsize,
+    pub brk: AtomicUsize,
 }
 
 impl AddressSpace {
     pub fn new() -> AddressSpace {
         let dir = frame::alloc().expect("out of memory for page directory");
         unsafe { core::ptr::write_bytes(dir as *mut u8, 0, PAGE) };
-        let a = AddressSpace { dir };
+        let a = AddressSpace { dir, heap_start: AtomicUsize::new(0), brk: AtomicUsize::new(0) };
         a.sync_kernel();
         a
     }
@@ -174,6 +179,27 @@ impl AddressSpace {
             unsafe { core::arch::asm!("invlpg [{}]", in(reg) virt) };
         }
         Some((*pte & !0xFFF) as usize)
+    }
+
+    /// Unmaps the user page at `virt` and frees its frame.
+    pub fn unmap_user(&self, virt: usize) {
+        let pde = self.entries()[virt >> 22];
+        if pde & PRESENT == 0 || !(USER_BASE..USER_END).contains(&virt) {
+            return;
+        }
+        let pte = unsafe { &mut *((pde & !0xFFF) as *mut u32).add((virt >> 12) & 0x3FF) };
+        if *pte & PRESENT != 0 {
+            frame::free((*pte & !0xFFF) as usize);
+            *pte = 0;
+            unsafe { core::arch::asm!("invlpg [{}]", in(reg) virt) };
+        }
+    }
+
+    /// Whether `virt` already has a page.
+    pub fn is_mapped(&self, virt: usize) -> bool {
+        let e = self.entries();
+        let pde = e[virt >> 22];
+        pde & PRESENT != 0 && unsafe { *((pde & !0xFFF) as *const u32).add((virt >> 12) & 0x3FF) } & PRESENT != 0
     }
 
     /// Number of 4 KiB pages mapped for the process.

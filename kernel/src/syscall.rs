@@ -16,6 +16,7 @@ pub const FREE_MEMORY: u32 = 8;
 pub const WIN_OPEN: u32 = 9;
 pub const WIN_DRAW: u32 = 10;
 pub const WIN_EVENT: u32 = 11;
+pub const SBRK: u32 = 12;
 
 /// Windows opened by user programs, by owning task. The compositor drops
 /// a window when its task ends; the handle here is dropped on the next open.
@@ -156,6 +157,7 @@ pub fn dispatch(f: &mut Frame) {
         },
         WIN_DRAW => win_draw(a, b, c),
         WIN_EVENT => win_event(a, b),
+        SBRK => crate::process::sbrk(a as i32).map(|p| p as i32).unwrap_or(-12), // ENOMEM
         _ => -38, // ENOSYS
     };
     f.eax = r as u32;

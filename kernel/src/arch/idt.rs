@@ -87,6 +87,11 @@ fn exception(f: &mut Frame) {
     let name = EXCEPTIONS.get(f.vector as usize).copied().unwrap_or("reserved");
     let cr2: u32;
     unsafe { core::arch::asm!("mov {}, cr2", out(reg) cr2) };
+    // A page fault on a missing page may just be the heap or stack being
+    // touched for the first time; error bit 0 is clear for "not present".
+    if f.vector == 14 && f.err & 1 == 0 && crate::process::lazy_fault(cr2 as usize) {
+        return;
+    }
     kprintln!("exception {} ({}) at eip {:#010x}, error {:#x}, cr2 {:#010x}", f.vector, name, f.eip, f.err, cr2);
     crate::task::fault(name, f.eip, cr2, f.cs & 3 == 3);
 }
