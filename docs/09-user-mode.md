@@ -52,6 +52,9 @@ The scheduler loads the next task's directory into `CR3` on every switch (or the
 | 21 | `close(fd)` | |
 | 22 | `pipe(out)` | makes a pipe and writes its read and write descriptors |
 | 23 | `dup2(old, new)` | makes `new` refer to the file `old` refers to |
+| 24 | `thread(entry, arg, stack)` | starts a thread in this address space; `wait` joins it |
+| 25 | `futex_wait(addr, value)` | sleeps while the word at `addr` holds `value` |
+| 26 | `futex_wake(addr, n)` | wakes up to `n` threads sleeping on `addr` |
 
 `life` uses the last three: a Game of Life that computes and draws every pixel in ring 3 and hands the frame to the kernel, which copies it into the window's canvas. The compositor treats it like any other window, and closes it if the program is stopped with Ctrl+C.
 
@@ -105,6 +108,14 @@ A pipe is a 64 KiB buffer that counts its open ends. A reader gets 0, the end of
 
 Disk files are read whole on `open` and written back on `close` or `exit`. File system calls can sleep, and the place where a dead task's resources are dropped runs with the scheduler locked, so writing back there is not allowed; a program that is killed loses what it had not closed.
 
+## Threads and futexes
+
+A thread is a task that shares its creator's address space. The space is reference counted, so the page directory is freed when the last thread of the program ends. `thread` takes an entry point, one argument and the top of a stack the caller allocated; the kernel writes the argument where a cdecl function expects it and enters ring 3 there. In the runtime, `user::spawn` puts a 64 KiB stack on the heap and `join` waits for the thread before freeing it.
+
+`user::Mutex` is the three-state futex lock: 0 free, 1 held, 2 held with someone waiting. Taking a free lock is a single compare-and-swap with no system call. A thread that finds it held swaps in 2 and calls `futex_wait(addr, 2)`, which sleeps only if the word still reads 2, so a release that happens between the swap and the call is not missed. The kernel reads the word and goes to sleep with interrupts off, which is what makes that check-and-sleep atomic on one CPU. Release swaps in 0 and calls `futex_wake` only if the old value was 2.
+
+The `threads` program shows why this matters. Four threads each add a million to one counter. Without the lock, about three quarters of the additions are lost: a thread is preempted between reading the counter and writing it back, and its write erases everything the others added meanwhile. With the mutex the total is exact. One detail of the emulator showed up here: v86 only delivers interrupts where a block of compiled code ends, so with a straight-line loop body the preemption always fell between iterations and nothing was lost. The demo puts a real loop between the read and the write.
+
 ## Faults
 
 The `fault` program reads address `0x00100000`, where the kernel lives. That page is present but supervisor-only, so the CPU raises a page fault with error code 5 (present, user mode, read). The handler sees from the saved CS that the fault came from ring 3, writes a message to the program's pipe and ends the task. Its address space is freed when the task is reaped.
@@ -121,4 +132,6 @@ The `fault` program reads address `0x00100000`, where the kernel lives. That pag
 - *Why save the FPU on every switch rather than lazily?* Lazy saving (set `CR0.TS`, save on the first `#NM` fault) is cheaper when few tasks use floating point. Saving always is 108 bytes per switch and much simpler to get right.
 - *Why copy-on-write?* Most children call `exec` straight away, so copying the parent's memory would be wasted. Sharing until a write costs only page tables.
 - *Why does `exec` keep the descriptors?* So the shell can set up a child's input and output with ordinary calls between `fork` and `exec`, and the program never needs to know where its output goes.
+- *Why a futex rather than a kernel mutex?* The common case, a free lock, never enters the kernel. The kernel only provides sleeping and waking on an address, and the lock itself lives in user memory.
+- *What stops a lost wake-up?* `futex_wait` compares the word with the expected value after interrupts are off and before sleeping. If the holder released in between, the value differs and the call returns at once.
 - *How does the child know it is the child?* Its saved EAX was set to 0 before it was resumed; the parent's EAX gets the child's id.
