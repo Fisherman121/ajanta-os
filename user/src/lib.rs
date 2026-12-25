@@ -150,7 +150,7 @@ pub fn spawn(f: fn(usize), arg: usize) -> Option<Thread> {
     // What the thread runs: kept on the heap until it starts.
     let job = alloc::boxed::Box::into_raw(alloc::boxed::Box::new((f, arg)));
     let top = stack.as_ptr() as u32 + THREAD_STACK as u32;
-    let id = syscall(24, trampoline as usize as u32, job as u32, top, 0);
+    let id = syscall(24, trampoline as *const () as u32, job as u32, top, 0);
     if id < 0 {
         drop(unsafe { alloc::boxed::Box::from_raw(job) });
         return None;
@@ -383,33 +383,41 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     exit(101)
 }
 
+// The memory functions the compiler calls. Volatile accesses keep LLVM
+// from turning these loops back into calls to themselves.
+use core::ffi::c_void;
+
 #[no_mangle]
-pub unsafe extern "C" fn memcpy(d: *mut u8, s: *const u8, n: usize) -> *mut u8 {
+pub unsafe extern "C" fn memcpy(d: *mut c_void, s: *const c_void, n: usize) -> *mut c_void {
+    let (dp, sp) = (d as *mut u8, s as *const u8);
     let mut i = 0;
-    while i < n { *d.add(i) = core::ptr::read_volatile(s.add(i)); i += 1; }
+    while i < n { *dp.add(i) = core::ptr::read_volatile(sp.add(i)); i += 1; }
     d
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn memmove(d: *mut u8, s: *const u8, n: usize) -> *mut u8 {
+pub unsafe extern "C" fn memmove(d: *mut c_void, s: *const c_void, n: usize) -> *mut c_void {
     if (d as usize) < (s as usize) {
         memcpy(d, s, n)
     } else {
+        let (dp, sp) = (d as *mut u8, s as *const u8);
         let mut i = n;
-        while i > 0 { i -= 1; *d.add(i) = core::ptr::read_volatile(s.add(i)); }
+        while i > 0 { i -= 1; *dp.add(i) = core::ptr::read_volatile(sp.add(i)); }
         d
     }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn memset(d: *mut u8, c: i32, n: usize) -> *mut u8 {
+pub unsafe extern "C" fn memset(d: *mut c_void, c: i32, n: usize) -> *mut c_void {
+    let dp = d as *mut u8;
     let mut i = 0;
-    while i < n { core::ptr::write_volatile(d.add(i), c as u8); i += 1; }
+    while i < n { core::ptr::write_volatile(dp.add(i), c as u8); i += 1; }
     d
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+pub unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
+    let (a, b) = (a as *const u8, b as *const u8);
     let mut i = 0;
     while i < n {
         let (x, y) = (core::ptr::read_volatile(a.add(i)), core::ptr::read_volatile(b.add(i)));
@@ -420,7 +428,7 @@ pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+pub unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
     memcmp(a, b, n)
 }
 

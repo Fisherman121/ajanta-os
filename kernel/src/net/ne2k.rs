@@ -156,6 +156,3 @@ pub fn recv() -> Option<Vec<u8>> {
     Some(frame)
 }
 
-pub fn mac() -> Option<[u8; 6]> {
-    NIC.lock().as_ref().map(|n| n.mac)
-}

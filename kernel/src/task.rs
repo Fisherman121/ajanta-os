@@ -134,7 +134,7 @@ pub fn spawn_with_pipe(name: &str, pipe: Option<PipeRef>, f: impl FnOnce() + Sen
     let mut init = [0u32; FPU_WORDS + 8];
     init[0] = 0x37F;
     init[2] = 0xFFFF;
-    init[FPU_WORDS..].copy_from_slice(&[0x2, 0, 0, 0, 0, task_start as usize as u32, 0, entry as u32]);
+    init[FPU_WORDS..].copy_from_slice(&[0x2, 0, 0, 0, 0, task_start as *const () as u32, 0, entry as u32]);
     let esp = unsafe {
         let sp = top.sub(init.len());
         for (i, v) in init.iter().enumerate() {

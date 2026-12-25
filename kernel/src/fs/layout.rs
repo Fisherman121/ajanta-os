@@ -23,6 +23,9 @@ pub const BLOCK_BITMAP: u32 = 2;
 pub const BLOCK_BITMAP_BLOCKS: u32 = 2;
 pub const INODE_TABLE: u32 = 4;
 pub const INODE_SIZE: usize = 64;
+/// First data block. The kernel finds free blocks through the bitmap and
+/// never needs it, but tools/mkimage lays the disk out from it.
+#[allow(dead_code)]
 pub const DATA_START: u32 = INODE_TABLE + INODES * INODE_SIZE as u32 / BLOCK as u32;
 pub const ROOT: u32 = 1;
 pub const DIRECT: usize = 11;

@@ -73,7 +73,7 @@ pub fn reboot() -> ! {
 
 /// CPU vendor string from CPUID leaf 0.
 pub fn cpu_vendor() -> [u8; 12] {
-    let r = unsafe { core::arch::x86::__cpuid(0) };
+    let r = core::arch::x86::__cpuid(0);
     let mut v = [0u8; 12];
     v[0..4].copy_from_slice(&r.ebx.to_le_bytes());
     v[4..8].copy_from_slice(&r.edx.to_le_bytes());
