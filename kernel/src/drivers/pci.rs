@@ -22,6 +22,13 @@ pub fn read32(bus: u8, slot: u8, func: u8, offset: u8) -> u32 {
     }
 }
 
+static FOUND: crate::sync::IrqLock<Vec<Device>> = crate::sync::IrqLock::new(Vec::new());
+
+/// Devices found by the boot-time scan.
+pub fn devices() -> Vec<Device> {
+    FOUND.lock().clone()
+}
+
 pub fn scan() -> Vec<Device> {
     let mut out = Vec::new();
     for bus in 0..8u8 {
@@ -47,6 +54,7 @@ pub fn scan() -> Vec<Device> {
             }
         }
     }
+    *FOUND.lock() = out.clone();
     out
 }
 
