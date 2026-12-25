@@ -21,7 +21,7 @@ network, which hands HTTP to your browser. Sites have to allow cross-origin requ
 <li><a href=\"http://en.wikipedia.org/api/rest_v1/page/html/Operating_system\">Operating system, on Wikipedia</a></li>\
 <li><a href=\"/docs/README.md\">This OS's design notes</a> (read from the AjFS disk)</li>\
 <li><a href=\"http://raw.githubusercontent.com/copy/v86/master/Readme.md\">The v86 emulator's readme</a></li>\
-</ul><p>Click the address bar to type an address, then press Enter.</p>";
+</ul><p>Click the address bar to type an address, then press Enter. Tab moves between links and Enter follows one.</p>";
 
 pub fn open(url: Option<String>) {
     crate::task::spawn("reader", move || run(url.unwrap_or_else(|| String::from(HOME))));
@@ -113,7 +113,29 @@ fn draw_text(c: &mut crate::gui::canvas::Canvas, mut x: i32, y: i32, s: &str, co
     x
 }
 
+/// Wikipedia's article pages (/wiki/Title) do not allow cross-origin
+/// requests, but its REST API serves the same article as plain HTML and
+/// does. Article links are sent there.
+fn wikipedia(url: String) -> String {
+    let rest = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://")).unwrap_or(&url);
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    match path.strip_prefix("/wiki/") {
+        Some(title) if host.ends_with("wikipedia.org") && !title.contains(':') => {
+            format!("http://{}/api/rest_v1/page/html/{}", host.replace(".m.", "."), title)
+        }
+        _ => url,
+    }
+}
+
+fn without_fragment(url: &str) -> &str {
+    &url[..url.find('#').unwrap_or(url.len())]
+}
+
 fn resolve(base: &str, href: &str) -> String {
+    wikipedia(resolve_raw(base, href))
+}
+
+fn resolve_raw(base: &str, href: &str) -> String {
     if href.starts_with("http://") || href.starts_with("https://") || href.starts_with("about:") {
         return String::from(href);
     }
@@ -185,6 +207,19 @@ fn picture(base: &str, src: &str) -> Result<crate::image::Image, String> {
     crate::image::decode(&data).map_err(String::from)
 }
 
+/// Goes to a link's target, unless it only points elsewhere on this page.
+fn follow(href: &str, url: &mut String, history: &mut Vec<String>, reload: &mut bool) {
+    if href.starts_with('#') {
+        return;
+    }
+    let target = resolve(url, href);
+    if without_fragment(&target) == without_fragment(url) {
+        return;
+    }
+    history.push(core::mem::replace(url, target));
+    *reload = true;
+}
+
 pub fn run(start: String) {
     let win = Win::new("Reader", 620, 440);
     let (w, h) = win.size();
@@ -203,6 +238,8 @@ pub fn run(start: String) {
     let mut pics: Pictures = Pictures::new();
     let mut pending: Vec<usize> = Vec::new();
     let mut top = 0usize;
+    // The link chosen with Tab: (line, segment), followed with Enter.
+    let mut focus: Option<(usize, usize)> = None;
     let mut reload = true;
     loop {
         if reload {
@@ -229,7 +266,7 @@ pub fn run(start: String) {
             for (row, line) in lines.iter().skip(top).take(rows).enumerate() {
                 let y = BAR + 6 + row as i32 * CH;
                 let mut x = PAD;
-                for (style, text) in &line.segs {
+                for (si, (style, text)) in line.segs.iter().enumerate() {
                     let (color, bold) = match style {
                         Style::Heading => (INK, true),
                         Style::Link(_) => (ACCENT, false),
@@ -237,6 +274,9 @@ pub fn run(start: String) {
                         Style::Text => (INK, false),
                     };
                     let x0 = x;
+                    if focus == Some((top + row, si)) {
+                        c.fill(x0 - 1, y, text.chars().count() as i32 * CW + 2, CH, ACCENT_SOFT);
+                    }
                     x = draw_text(c, x, y, text, color);
                     if bold { draw_text(c, x0 + 1, y, text, color); }
                     if let Style::Link(i) = style {
@@ -297,12 +337,7 @@ pub fn run(start: String) {
                     editing = false;
                     let row = ((y - BAR - 6) / CH) as usize;
                     if let Some(&(_, _, _, link)) = hits.iter().find(|&&(r, x0, x1, _)| r == row && x >= x0 && x < x1) {
-                        let target = page.links[link].clone();
-                        if !target.starts_with('#') {
-                            history.push(url.clone());
-                            url = resolve(&url, &target);
-                            reload = true;
-                        }
+                        follow(&page.links[link], &mut url, &mut history, &mut reload);
                     }
                 }
             }
@@ -319,6 +354,26 @@ pub fn run(start: String) {
                 Key::Escape => editing = false,
                 _ => {}
             },
+            Event::Key(k) if k.key == Key::Tab => {
+                // Next link after the current one (or after the top of the
+                // view), wrapping round, scrolled into view.
+                let links: Vec<(usize, usize)> = lines.iter().enumerate()
+                    .flat_map(|(li, l)| l.segs.iter().enumerate().filter(|(_, (s, _))| matches!(s, Style::Link(_))).map(move |(si, _)| (li, si)))
+                    .collect();
+                let from = focus.unwrap_or((top, 0));
+                let next = if focus.is_some() { links.iter().find(|&&p| p > from) } else { links.iter().find(|&&p| p >= from) };
+                focus = next.or(links.first()).copied();
+                if let Some((li, _)) = focus {
+                    if li < top || li >= top + rows {
+                        top = li.saturating_sub(rows / 3).min(max_top);
+                    }
+                }
+            }
+            Event::Key(k) if k.key == Key::Enter => {
+                if let Some(Style::Link(i)) = focus.and_then(|(li, si)| lines.get(li).and_then(|l| l.segs.get(si))).map(|(s, _)| *s) {
+                    follow(&page.links[i], &mut url, &mut history, &mut reload);
+                }
+            }
             Event::Key(k) => match k.key {
                 Key::Down => top = (top + 1).min(max_top),
                 Key::Up => top = top.saturating_sub(1),
