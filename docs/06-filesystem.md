@@ -38,8 +38,13 @@ There is no journal. A crash halfway through a multi-block update can leave a bl
 
 The whole file system sits behind one `Mutex`. Waiters yield instead of spinning, so a task saving a file does not freeze the desktop.
 
+## /proc
+
+`/proc` is not on the disk. The file calls check for paths under it first and hand them to `kernel/src/fs/proc.rs`, which makes each file from the kernel's state at the moment it is read: `meminfo` from the frame allocator, `uptime` from the timer, `cpuinfo` from CPUID, and a directory per task with a `status` file (name, state, CPU time, and how much user memory it has mapped). `self` is the task that is reading. Writes, renames and deletes there fail. Because it sits behind the same calls as AjFS, every program can use it without knowing: `cat /proc/meminfo` works in the kernel shell, in `sh` and from a user program's `open`.
+
 ## Questions to expect
 
 - *Why bitmaps instead of a free list?* Fixed size, trivially checked, and a whole bitmap fits in one or two blocks.
 - *How would you support bigger files?* The double indirect block already allows 64 MiB; beyond that a triple indirect block, or extents (start, length pairs), which also make large sequential files cheaper to describe.
 - *What would `fsck` check?* That every block referenced by an inode is marked used, every used block is referenced exactly once, and every directory entry points at a live inode.
+- *Why put kernel information in files?* So every tool that reads files can read it, with no new system call per fact. Linux does the same with `/proc` and `/sys`.
