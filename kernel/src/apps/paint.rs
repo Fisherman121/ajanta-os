@@ -50,6 +50,51 @@ fn stroke(p: &mut Canvas, (x0, y0): (i32, i32), (x1, y1): (i32, i32), size: i32,
     }
 }
 
+/// Scanline flood fill: replaces the colour under (x, y) with `c` across
+/// the region it reaches. It fills a whole horizontal run at a time and
+/// pushes one seed per run in the rows above and below, so the explicit
+/// stack stays small where a pixel-by-pixel fill would push four
+/// neighbours for every pixel.
+fn flood(p: &mut Canvas, x: i32, y: i32, c: u32) -> usize {
+    let (w, h) = (p.w, p.h);
+    if x < 0 || y < 0 || x >= w || y >= h {
+        return 0;
+    }
+    let at = |x: i32, y: i32| (y * w + x) as usize;
+    let old = p.px[at(x, y)];
+    if old == c {
+        return 0;
+    }
+    let mut filled = 0;
+    let mut stack = alloc::vec![(x, y)];
+    while let Some((x, y)) = stack.pop() {
+        if p.px[at(x, y)] != old {
+            continue;
+        }
+        let (mut l, mut r) = (x, x);
+        while l > 0 && p.px[at(l - 1, y)] == old { l -= 1 }
+        while r + 1 < w && p.px[at(r + 1, y)] == old { r += 1 }
+        for i in l..=r {
+            p.px[at(i, y)] = c;
+        }
+        filled += (r - l + 1) as usize;
+        for ny in [y - 1, y + 1] {
+            if ny < 0 || ny >= h {
+                continue;
+            }
+            // One seed at the start of each run of the old colour.
+            let mut i = l;
+            while i <= r {
+                if p.px[at(i, ny)] == old && (i == l || p.px[at(i - 1, ny)] != old) {
+                    stack.push((i, ny));
+                }
+                i += 1;
+            }
+        }
+    }
+    filled
+}
+
 pub fn run(path: Option<String>) {
     let path = path.unwrap_or_else(|| String::from("/home/guest/pictures/drawing.png"));
     let win = Win::new("Paint", PW + PAD * 2, PH + BAR + PAD * 2 + 20);
@@ -65,6 +110,8 @@ pub fn run(path: Option<String>) {
     let (ox, oy) = (PAD, BAR + PAD);
     let mut color = 0;
     let mut size = 1;
+    let mut fill = false;
+    let fill_x = PAD + 8 * 24 + 12 + 3 * 26 + 6;
     let mut last: Option<(i32, i32)> = None;
     let mut title = String::new();
     let mut modified = false;
@@ -88,6 +135,9 @@ pub fn run(path: Option<String>) {
                 c.rect(x, 5, 22, 20, INK);
                 c.fill(x + 11 - s / 2, 15 - s / 2, *s, *s, INK);
             }
+            c.fill(fill_x, 5, 38, 20, if fill { ACCENT_SOFT } else { WHITE });
+            c.rect(fill_x, 5, 38, 20, INK);
+            c.text(fill_x + 4, 7, "Fill", INK);
             save.draw(c, modified);
             clear.draw(c, true);
             c.blit(&pic, ox, oy);
@@ -117,9 +167,18 @@ pub fn run(path: Option<String>) {
                         modified = true;
                     } else if (PAD..PAD + 8 * 24).contains(&x) {
                         color = ((x - PAD) / 24) as usize;
+                    } else if (fill_x..fill_x + 38).contains(&x) {
+                        fill = !fill;
+                        note = String::from(if fill { "Click an area to fill it" } else { "Draw with the mouse or a finger" });
                     } else {
                         let sx = PAD + 8 * 24 + 12;
-                        if x >= sx && x < sx + 3 * 26 { size = ((x - sx) / 26) as usize; }
+                        if x >= sx && x < sx + 3 * 26 { size = ((x - sx) / 26) as usize; fill = false; }
+                    }
+                } else if fill {
+                    let n = flood(&mut pic, x - ox, y - oy, COLORS[color]);
+                    if n > 0 {
+                        modified = true;
+                        note = format!("Filled {} pixels", n);
                     }
                 } else {
                     let p = (x - ox, y - oy);

@@ -41,7 +41,7 @@ One fixed nine-colour palette (in `gui/mod.rs`): paper, a darker paper for the d
 | Files | Directory listing, create, delete, open in the editor |
 | Editor | Cursor movement, line numbers, Ctrl+S save to AjFS, unsaved-changes guard, Ctrl+F find (search as you type, matches marked), Ctrl+Z undo (a run of typed letters is one step, 64 steps kept), colours for BASIC, Rust and Markdown (one line at a time, in `apps/highlight.rs`), Run for `.bas` files |
 | Reader | A small web browser: HTTP over Ajanta's TCP, an HTML-to-text pass (blocks, headings, links, entities, UTF-8 mapped to the VGA font), word wrap, clickable links, history |
-| Paint | Mouse or touch strokes (Bresenham lines), eight colours, saves 421 KB PPM images |
+| Paint | Mouse or touch strokes (Bresenham lines), eight colours, a scanline flood fill, opens PNG and JPEG, saves PNG with its own DEFLATE encoder (or PPM for a `.ppm` name) |
 | Monitor | CPU graph from idle ticks, memory, heap and disk use, per-task CPU, end task |
 | Mines | 9x9 game, first click always safe, flag mode for touch screens |
 | About | CPU vendor from CPUID, memory, uptime |
