@@ -58,6 +58,7 @@ The scheduler loads the next task's directory into `CR3` on every switch (or the
 | 27 | `signal(handler)` | runs `handler` on Ctrl+C instead of ending; 0 restores that |
 | 28 | `sigreturn(saved)` | resumes the state a signal interrupted |
 | 29 | `shm_open(name, size)` | maps a named shared memory region and returns its address |
+| 30 | `readdir(path, buf)` | lists a directory, one name per line, `/` after directories |
 
 `life` uses the last three: a Game of Life that computes and draws every pixel in ring 3 and hands the frame to the kernel, which copies it into the window's canvas. The compositor treats it like any other window, and closes it if the program is stopped with Ctrl+C.
 

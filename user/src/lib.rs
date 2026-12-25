@@ -218,6 +218,22 @@ pub fn shm_open(name: &str, size: usize) -> Option<&'static mut [u8]> {
     Some(unsafe { core::slice::from_raw_parts_mut(addr as u32 as *mut u8, len) })
 }
 
+/// The names in directory `path`, directories with a trailing /.
+pub fn read_dir(path: &str) -> Option<Vec<String>> {
+    let mut buf = alloc::vec![0u8; 4096];
+    loop {
+        let n = syscall(30, path.as_ptr() as u32, path.len() as u32, buf.as_mut_ptr() as u32, buf.len() as u32);
+        if n < 0 {
+            return None;
+        }
+        if n as usize <= buf.len() {
+            let text = String::from_utf8_lossy(&buf[..n as usize]);
+            return Some(text.lines().map(String::from).collect());
+        }
+        buf.resize(n as usize, 0);
+    }
+}
+
 /// Sleeps while `word` holds `expected`.
 pub fn futex_wait(word: &core::sync::atomic::AtomicU32, expected: u32) {
     syscall(25, word as *const _ as u32, expected, 0, 0);
