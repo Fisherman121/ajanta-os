@@ -55,7 +55,7 @@ fn size_str(n: u32) -> String {
 const BUILTINS: &[&str] = &[
     "help", "pwd", "cd", "ls", "cat", "echo", "touch", "mkdir", "rm", "mv", "cp", "hexdump", "head", "wc",
     "grep", "sort", "edit", "history", "ps", "kill", "spin", "mem", "df", "uptime", "date", "uname", "lspci",
-    "dmesg", "open", "reboot", "clear", "exit",
+    "dmesg", "open", "reboot", "clear", "exit", "ifconfig", "ping", "host", "wget",
 ];
 
 const HELP: &str = "\
@@ -63,6 +63,7 @@ Files:    ls [-l] [dir]  cd [dir]  pwd  cat <file>  touch <file>  mkdir <dir>
           rm <path>  mv <from> <to>  cp <from> <to>  hexdump <file>  df
 Text:     echo <text>  head [-n N]  wc  grep <word>  sort
 System:   ps  kill <id>  mem  uptime  date  uname  lspci  dmesg  spin
+Network:  ifconfig  ping <host>  host <name>  wget [-O file] <url>
 Desktop:  open <app>  edit <file>  clear  history  reboot  exit
 Pipes:    ls | grep txt | wc        Redirect:  echo hi > note.txt   >> appends
 Programs: ls /bin, then run one by name: hello  primes  motd  fault
@@ -251,7 +252,7 @@ impl Shell {
             }
             "edit" => super::editor::open(arg(1).map(|f| self.path(f))),
             "history" => for (i, h) in self.history.iter().enumerate() { let _ = writeln!(o, "{:4}  {}", i + 1, h); },
-            _ => return super::sysinfo::command(w, &mut o).map(|_| o),
+            _ => return super::sysinfo::command(w, &mut o, &self.cwd.clone()).map(|_| o),
         }
         Ok(o)
     }

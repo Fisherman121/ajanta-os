@@ -3,7 +3,10 @@ use crate::drivers::{pci, rtc};
 use alloc::{format, string::String};
 use core::fmt::Write;
 
-pub fn command(w: &[alloc::string::String], o: &mut String) -> Result<(), String> {
+pub fn command(w: &[alloc::string::String], o: &mut String, cwd: &str) -> Result<(), String> {
+    if let Some(r) = super::netcmds::command(w, o, cwd) {
+        return r;
+    }
     let arg = |i: usize| w.get(i).map(|s| s.as_str());
     match w[0].as_str() {
         "ps" => {
