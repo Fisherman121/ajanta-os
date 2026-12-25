@@ -21,6 +21,8 @@ const image = args[0] && !args[0].startsWith("--") ? args[0] : join(root, "build
 const until = opt("--until", "AJANTA READY");
 const timeout = Number(opt("--timeout", "60"));
 const keys = opt("--keys", null);
+// --do "click:55,40|type:ls\n|wait:500|rclick:10,10|key:0x1c" runs after boot.
+const actions = opt("--do", null);
 const shot = opt("--shot", null);
 
 const buf = (p) => { const b = readFileSync(p); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
@@ -38,13 +40,19 @@ const emu = new V86({
 let log = "";
 let done = false;
 let ready = false;
+let loggedIn = false;
 emu.add_listener("serial0-output-byte", (b) => {
     const c = String.fromCharCode(b);
     if (c !== "\r") process.stdout.write(c);
     log += c;
+    if (!loggedIn && log.includes("AJANTA LOGIN")) {
+        loggedIn = true;
+        setTimeout(() => emu.keyboard_send_text("\n"), 300);
+    }
     if (!ready && log.includes("AJANTA READY")) {
         ready = true;
         if (keys) sendKeys();
+        if (actions) runActions();
     }
     if (!done && ready && log.includes(until)) {
         done = true;
@@ -71,6 +79,31 @@ async function sendKeys() {
         await new Promise((r) => setTimeout(r, 1500));
         emu.keyboard_send_text(part.replace(/\\n/g, "\n"));
     }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function runActions() {
+    await sleep(800);
+    for (const a of actions.split("|")) {
+        const [op, arg = ""] = [a.slice(0, a.indexOf(":")), a.slice(a.indexOf(":") + 1)];
+        if (op === "click" || op === "rclick" || op === "move") {
+            const [x, y] = arg.split(",").map(Number);
+            emu.bus.send("mouse-absolute", [x, y, 800, 600]);
+            await sleep(100);
+            if (op !== "move") {
+                const r = op === "rclick";
+                emu.bus.send("mouse-click", [!r, false, r]);
+                await sleep(120);
+                emu.bus.send("mouse-click", [false, false, false]);
+            }
+        } else if (op === "type") {
+            emu.keyboard_send_text(arg.replace(/\\n/g, "\n"));
+        } else if (op === "key") {
+            emu.keyboard_send_scancodes(arg.split(",").map(Number));
+        }
+        await sleep(op === "wait" ? Number(arg) : 700);
+    }
+    if (until === "ACTIONS DONE") { done = true; finish(0); }
 }
 
 async function finish(code) {
