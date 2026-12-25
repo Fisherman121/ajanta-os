@@ -5,3 +5,4 @@ target/
 !web/vendor/**
 node_modules/
 /test/out/
+web/ajanta.img.gz
