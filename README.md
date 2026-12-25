@@ -14,7 +14,7 @@ try it from a link, on a computer or a phone.
 - **Networking**: an NE2000 driver and its own TCP/IP stack (ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP). `wget` downloads real files through the browser.
 - **AjFS**, its own file system with inodes, bitmaps, and indirect and double indirect blocks. Files saved in the browser survive a reload.
 - **User mode**: programs in `/bin` run in ring 3 with their own page directory and talk to the kernel through `int 0x80` system calls. One of them tries to read kernel memory and gets stopped while the OS keeps running.
-- **A window system**: a compositor task, draggable windows, minimising, Alt+Tab, a taskbar with a clock, a start menu, and seven apps: Terminal (a shell with about 30 commands, pipes, redirection and Tab completion), Files, Editor, Paint, Monitor, Mines and About.
+- **A window system**: a compositor task, draggable windows, minimising, Alt+Tab, a taskbar with a clock, a start menu, and eight apps: Terminal (a shell with about 30 commands, pipes, redirection and Tab completion), Files, Editor, Reader (a small web browser), Paint, Monitor, Mines and About.
 
 | | |
 |---|---|

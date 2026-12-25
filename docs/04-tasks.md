@@ -47,6 +47,6 @@ At boot, two tasks spin in tight loops that never yield. After 200 ms both count
 
 ## Limits and next steps
 
-- The exception handler runs on the faulting task's stack, so overflowing into the guard page escalates to a double fault. A separate stack for `#DF` (a TSS task gate) would fix that.
+- The exception handler runs on the faulting task's stack, so overflowing into the guard page faults again while the CPU pushes the exception frame. On real hardware that becomes a double fault, and a task gate for `#DF` (or for `#PF`) would switch to a fresh stack and let the kernel end just that task. I tried this: v86 enters the page-fault task correctly, but it does not implement switching back with a far jump or a nested-task `iret`, and it never raises `#DF` for a fault during exception delivery. So in the browser a kernel stack overflow stops the emulator, and the design note records why.
 - No priorities. A priority field plus several run queues would be the next step.
 - The x87 FPU state is not saved on a switch, so the kernel avoids floating point entirely.

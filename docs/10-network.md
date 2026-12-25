@@ -43,6 +43,8 @@ In the browser, v86's "fetch" network adapter plays the router. It answers DHCP,
 
 Everything up to the Ethernet frame is Ajanta's own code; the emulator only sees frames.
 
+The **Reader** app is built on the same `http_get`: it fetches a page, turns the HTML into blocks of text (`apps/html.rs` walks the tags, starts blocks at block elements, keeps headings and links, decodes entities and maps common UTF-8 letters onto the VGA font), wraps it to the window and makes links clickable. The start page links to Wikipedia's REST API, which allows cross-origin requests.
+
 ## Questions to expect
 
 - *What does ARP do and why cache it?* It maps an IPv4 address to a MAC address on the local network. Without a cache every packet would wait for a broadcast round trip.

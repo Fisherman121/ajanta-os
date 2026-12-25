@@ -64,6 +64,7 @@ pub fn command(w: &[alloc::string::String], o: &mut String, cwd: &str) -> Result
             }
         }
         "dmesg" => o.push_str(crate::log::contents()),
+        "read" => super::reader::open(arg(1).map(String::from)),
         "open" => {
             let name = arg(1).ok_or("usage: open <app>")?;
             let app = super::APPS.iter().find(|a| a.name.eq_ignore_ascii_case(name))
@@ -71,6 +72,14 @@ pub fn command(w: &[alloc::string::String], o: &mut String, cwd: &str) -> Result
             (app.launch)();
         }
         "reboot" => crate::arch::reboot(),
+        "crash" => {
+            // A kernel task that dereferences a null pointer: page 0 is not
+            // mapped, so it faults, and only that task ends.
+            let id = crate::task::spawn("crash", || unsafe {
+                core::ptr::read_volatile(core::ptr::null::<u32>());
+            });
+            let _ = writeln!(o, "started task {}; see dmesg for how it ended", id);
+        }
         _ => return Err(String::from("command not found (try: help)")),
     }
     Ok(())
