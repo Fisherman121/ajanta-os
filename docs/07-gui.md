@@ -40,6 +40,7 @@ One fixed nine-colour palette (in `gui/mod.rs`): paper, a darker paper for the d
 | Terminal | Shell with ~30 commands, pipes, redirection, history and Tab completion; runs ring 3 programs from `/bin` (`apps/shell.rs`, `apps/sysinfo.rs`) |
 | Files | Directory listing, create, delete, open in the editor |
 | Editor | Cursor movement, line numbers, Ctrl+S save to AjFS, unsaved-changes guard |
+| Reader | A small web browser: HTTP over Ajanta's TCP, an HTML-to-text pass (blocks, headings, links, entities, UTF-8 mapped to the VGA font), word wrap, clickable links, history |
 | Paint | Mouse or touch strokes (Bresenham lines), eight colours, saves 421 KB PPM images |
 | Monitor | CPU graph from idle ticks, memory, heap and disk use, per-task CPU, end task |
 | Mines | 9x9 game, first click always safe, flag mode for touch screens |
