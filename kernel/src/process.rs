@@ -158,9 +158,7 @@ pub fn exec(path: String, args: String) -> i32 {
 /// Waits for task `id` to end and returns its exit code, or -1 if it was
 /// stopped instead.
 pub fn wait(id: u32) -> i32 {
-    while crate::task::exists(id) {
-        crate::task::sleep_ms(10);
-    }
+    crate::task::wait_for(id);
     take_exit(id).unwrap_or(-1)
 }
 

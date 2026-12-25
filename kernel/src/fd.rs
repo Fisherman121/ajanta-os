@@ -56,6 +56,29 @@ struct ChanState {
     buf: VecDeque<u8>,
     readers: usize,
     writers: usize,
+    /// Tasks sleeping on this pipe: a reader waiting for data and a writer
+    /// waiting for room. The other side wakes them, so a pipe doesn't wait
+    /// a polling interval each time it empties.
+    sleeping_reader: u32,
+    sleeping_writer: u32,
+}
+
+impl ChanState {
+    fn wake_reader(&mut self) {
+        crate::task::wake(core::mem::take(&mut self.sleeping_reader));
+    }
+
+    fn wake_writer(&mut self) {
+        crate::task::wake(core::mem::take(&mut self.sleeping_writer));
+    }
+}
+
+/// Sleeps until woken, with interrupts already off since the caller's
+/// check, so a wake that comes after the check can't be missed. The
+/// timeout is only a backstop.
+fn sleep_on(flags: u32) {
+    crate::task::sleep_ms(10);
+    crate::arch::irq_restore(flags);
 }
 
 pub struct Reader(Arc<Chan>);
@@ -63,13 +86,17 @@ pub struct Writer(Arc<Chan>);
 
 impl Drop for Reader {
     fn drop(&mut self) {
-        self.0.state.lock().readers -= 1;
+        let mut s = self.0.state.lock();
+        s.readers -= 1;
+        s.wake_writer(); // a blocked writer now gets EPIPE
     }
 }
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        self.0.state.lock().writers -= 1;
+        let mut s = self.0.state.lock();
+        s.writers -= 1;
+        s.wake_reader(); // a blocked reader now sees the end
     }
 }
 
@@ -83,7 +110,7 @@ pub fn console_table() -> Table {
 }
 
 pub fn pipe() -> (Arc<File>, Arc<File>) {
-    let chan = Arc::new(Chan { state: IrqLock::new(ChanState { buf: VecDeque::new(), readers: 1, writers: 1 }) });
+    let chan = Arc::new(Chan { state: IrqLock::new(ChanState { buf: VecDeque::new(), readers: 1, writers: 1, sleeping_reader: 0, sleeping_writer: 0 }) });
     (Arc::new(File::PipeRead(Reader(chan.clone()))), Arc::new(File::PipeWrite(Writer(chan))))
 }
 
@@ -124,13 +151,24 @@ impl File {
                     }
                 }
                 File::PipeRead(Reader(chan)) => {
+                    let flags = crate::arch::irq_save();
                     let mut s = chan.state.lock();
-                    if !s.buf.is_empty() {
-                        return take(&mut s.buf, out);
+                    if !s.buf.is_empty() || s.writers == 0 {
+                        let n = take(&mut s.buf, out);
+                        s.wake_writer();
+                        drop(s);
+                        crate::arch::irq_restore(flags);
+                        return n;
                     }
-                    if s.writers == 0 {
-                        return 0;
+                    if crate::task::signal_pending() {
+                        drop(s);
+                        crate::arch::irq_restore(flags);
+                        return -4; // EINTR: let the handler run
                     }
+                    s.sleeping_reader = crate::task::current_id();
+                    drop(s);
+                    sleep_on(flags);
+                    continue;
                 }
                 File::Disk(d) => {
                     let mut d = d.lock();
@@ -163,16 +201,23 @@ impl File {
                 // Wait while the pipe is full, so a fast writer cannot use
                 // up memory ahead of a slow reader.
                 loop {
+                    let flags = crate::arch::irq_save();
                     let mut s = chan.state.lock();
                     if s.readers == 0 {
+                        drop(s);
+                        crate::arch::irq_restore(flags);
                         return EPIPE;
                     }
                     if s.buf.len() < PIPE_MAX {
                         s.buf.extend(data);
+                        s.wake_reader();
+                        drop(s);
+                        crate::arch::irq_restore(flags);
                         break;
                     }
+                    s.sleeping_writer = crate::task::current_id();
                     drop(s);
-                    crate::task::sleep_ms(10);
+                    sleep_on(flags);
                 }
             }
             File::Disk(d) => {

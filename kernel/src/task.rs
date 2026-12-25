@@ -70,6 +70,8 @@ struct Task {
     /// Yielding mutexes held; a kill waits until this drops to zero.
     locks: u32,
     kill_pending: bool,
+    /// A task blocked in `wait_for` on this one, woken when it ends.
+    waiter: u32,
     /// 0 to 3, higher is nicer to others: a shorter time slice.
     nice: u8,
     /// User address of the program's interrupt handler, 0 for none.
@@ -111,7 +113,7 @@ extern "C" {
 pub fn init() {
     let mut s = SCHED.lock();
     s.tasks.push(Box::new(Task {
-        id: 0, name: "idle".into(), state: State::Running, esp: 0, slot: None, wake_at: 0, cpu_ticks: 0, locks: 0, kill_pending: false, nice: DEFAULT_NICE, sig_handler: 0, sig_pending: false,
+        id: 0, name: "idle".into(), state: State::Running, esp: 0, slot: None, wake_at: 0, cpu_ticks: 0, locks: 0, kill_pending: false, waiter: 0, nice: DEFAULT_NICE, sig_handler: 0, sig_pending: false,
         space: None, pipe: None, fds: Vec::new(), kstack_top: 0,
     }));
     kprintln!("[ ok ] scheduler: round robin, {} ms slices", SLICE_TICKS * 10);
@@ -161,7 +163,7 @@ pub fn spawn_with_pipe(name: &str, pipe: Option<PipeRef>, f: impl FnOnce() + Sen
     s.next_id += 1;
     s.tasks.push(Box::new(Task {
         id, name: name.into(), state: State::Ready, esp, slot: Some(slot), wake_at: 0, cpu_ticks: 0,
-        locks: 0, kill_pending: false, nice: DEFAULT_NICE, sig_handler: 0, sig_pending: false, space: None, pipe, fds: Vec::new(), kstack_top: (base + SLOT) as u32,
+        locks: 0, kill_pending: false, waiter: 0, nice: DEFAULT_NICE, sig_handler: 0, sig_pending: false, space: None, pipe, fds: Vec::new(), kstack_top: (base + SLOT) as u32,
     }));
     id
 }
@@ -270,7 +272,12 @@ fn set_current_state(st: State, wake_at: u32) {
 }
 
 pub fn exit() -> ! {
+    let waiter = {
+        let s = SCHED.lock();
+        s.tasks[s.current].waiter
+    };
     set_current_state(State::Dead, 0);
+    wake(waiter);
     schedule();
     unreachable!("dead task was scheduled");
 }
@@ -295,6 +302,9 @@ pub fn block() {
 }
 
 pub fn wake(id: u32) {
+    if id == 0 {
+        return; // no task: 0 is the idle task, which never waits
+    }
     let mut s = SCHED.lock();
     if let Some(t) = s.tasks.iter_mut().find(|t| t.id == id) {
         if t.state == State::Blocked || t.state == State::Sleeping {
@@ -343,9 +353,34 @@ pub fn kill(id: u32) -> bool {
     match s.tasks.iter_mut().find(|t| t.id == id && t.state != State::Dead) {
         // Killing a task inside a yielding mutex would leave it locked.
         Some(t) if t.locks > 0 => { t.kill_pending = true; true }
-        Some(t) => { t.state = State::Dead; true }
+        Some(t) => {
+            t.state = State::Dead;
+            let w = t.waiter;
+            drop(s);
+            wake(w);
+            true
+        }
         None => false,
     }
+}
+
+/// Sleeps until task `id` has ended. Its exit wakes this task, so the
+/// wait doesn't cost a polling interval; interrupts stay off between the
+/// check and the sleep, so the wake can't come in between and be lost.
+pub fn wait_for(id: u32) {
+    let me = current_id();
+    let flags = crate::arch::irq_save();
+    loop {
+        {
+            let mut s = SCHED.lock();
+            match s.tasks.iter_mut().find(|t| t.id == id && t.state != State::Dead) {
+                Some(t) => t.waiter = me,
+                None => break,
+            }
+        }
+        sleep_ms(100); // the wake normally comes first; this is a backstop
+    }
+    crate::arch::irq_restore(flags);
 }
 
 /// Ctrl+C for task `id`: runs its handler if it installed one, and ends
