@@ -1,1 +1,90 @@
-; filled in by the interrupts change
+; Interrupt entry stubs and the task context switch.
+;
+; Every stub pushes the same frame (error code, vector number, registers)
+; so one Rust function, isr_dispatch, can handle all of them. The layout
+; must match `Frame` in src/arch/idt.rs.
+
+[bits 32]
+section .text
+extern isr_dispatch
+
+%macro ISR_NOERR 1
+isr%1:
+    push dword 0
+    push dword %1
+    jmp isr_common
+%endmacro
+
+%macro ISR_ERR 1
+isr%1:
+    push dword %1                   ; the CPU already pushed an error code
+    jmp isr_common
+%endmacro
+
+%assign i 0
+%rep 48
+%if i == 8 || i == 10 || i == 11 || i == 12 || i == 13 || i == 14 || i == 17 || i == 21
+    ISR_ERR i
+%else
+    ISR_NOERR i
+%endif
+%assign i i+1
+%endrep
+ISR_NOERR 128
+
+isr_common:
+    pushad
+    push ds
+    push es
+    push fs
+    push gs
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    cld
+    push esp                        ; &mut Frame
+    call isr_dispatch
+    add esp, 4
+    pop gs
+    pop fs
+    pop es
+    pop ds
+    popad
+    add esp, 8                      ; vector number and error code
+    iretd
+
+; void switch_context(u32 *save_esp, u32 next_esp)
+;
+; Saves the callee-saved registers and EFLAGS of the current task on its own
+; stack, stores the stack pointer, then loads the next task's stack and
+; returns into it. A new task's stack is prepared by the scheduler so that
+; this `ret` lands in task_start.
+global switch_context
+switch_context:
+    mov eax, [esp + 4]
+    mov edx, [esp + 8]
+    push ebp
+    push ebx
+    push esi
+    push edi
+    pushfd
+    mov [eax], esp
+    mov esp, edx
+    popfd
+    pop edi
+    pop esi
+    pop ebx
+    pop ebp
+    ret
+
+section .rodata
+global isr_table
+isr_table:
+%assign i 0
+%rep 48
+    dd isr %+ i
+%assign i i+1
+%endrep
+    dd isr128
