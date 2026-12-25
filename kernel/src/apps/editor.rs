@@ -157,6 +157,7 @@ pub fn run(path: Option<String>) {
         if d.col < d.left { d.left = d.col }
         if d.col >= d.left + cols { d.left = d.col + 1 - cols }
         win.set_title(&d.title());
+        let lang = super::highlight::lang_for(d.path.as_deref());
         win.draw(|c| {
             c.clear(WHITE);
             ui::toolbar(c);
@@ -176,8 +177,21 @@ pub fn run(path: Option<String>) {
                 let num = format!("{:>3}", n + 1);
                 c.text(4, y, &num, if n == d.row { INK } else { GRAY });
                 let line = &d.lines[n];
-                let vis: String = line.chars().skip(d.left).take(cols).collect();
-                c.text(GUTTER, y, &vis, INK);
+                // Draw runs of one colour; the colours are worked out for
+                // the whole line so a word cut by scrolling keeps its own.
+                let colours = super::highlight::colours(line, lang);
+                let chars: Vec<char> = line.chars().collect();
+                let (from, to) = (d.left.min(chars.len()), (d.left + cols).min(chars.len()));
+                let mut k = from;
+                while k < to {
+                    let mut e = k + 1;
+                    while e < to && colours[e] == colours[k] {
+                        e += 1;
+                    }
+                    let run: String = chars[k..e].iter().collect();
+                    c.text(GUTTER + (k - d.left) as i32 * CW, y, &run, colours[k]);
+                    k = e;
+                }
                 if n == d.row {
                     let x = GUTTER + (d.col - d.left) as i32 * CW;
                     c.fill(x, y + 1, 2, CH - 2, ACCENT);
