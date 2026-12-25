@@ -13,5 +13,6 @@ with the questions an interviewer is likely to ask about that part.
 8. [Running in the browser](08-browser.md)
 9. [User programs and system calls](09-user-mode.md)
 10. [Networking](10-network.md)
+11. [Pictures: PNG and JPEG from scratch](11-images.md)
 
 The same files are on the OS's disk under `/docs`.

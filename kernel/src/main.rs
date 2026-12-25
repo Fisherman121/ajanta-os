@@ -13,6 +13,7 @@ mod drivers;
 mod fd;
 mod fs;
 mod gui;
+mod image;
 mod libc;
 mod mm;
 mod net;

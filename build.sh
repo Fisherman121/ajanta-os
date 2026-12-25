@@ -10,6 +10,9 @@ nasm -f bin boot/boot.asm -o build/boot.bin
 rm -rf build/rootfs && mkdir -p build/rootfs/docs
 cp -r rootfs/. build/rootfs/
 cp docs/*.md build/rootfs/docs/
+# Screenshots of Ajanta itself, for the Photos app.
+mkdir -p build/rootfs/home/guest/pictures
+cp docs/images/*.png build/rootfs/home/guest/pictures/
 mkdir -p build/rootfs/bin
 for p in user/src/bin/*.rs; do
     n=$(basename "$p" .rs)

@@ -7,6 +7,7 @@ pub mod mines;
 pub mod monitor;
 pub mod netcmds;
 pub mod paint;
+pub mod photos;
 pub mod reader;
 pub mod shell;
 pub mod sysinfo;
@@ -26,6 +27,7 @@ pub static APPS: &[App] = &[
     App { name: "Editor", icon: &icons::EDITOR, launch: || editor::open(None) },
     App { name: "Reader", icon: &icons::READER, launch: || reader::open(None) },
     App { name: "Paint", icon: &icons::PAINT, launch: || paint::open(None) },
+    App { name: "Photos", icon: &icons::PHOTOS, launch: || photos::open(None) },
     App { name: "Monitor", icon: &icons::MONITOR, launch: || { crate::task::spawn("monitor", monitor::run); } },
     App { name: "Mines", icon: &icons::MINES, launch: || { crate::task::spawn("mines", mines::run); } },
     App { name: "About", icon: &icons::INFO, launch: || { crate::task::spawn("about", about::run); } },
