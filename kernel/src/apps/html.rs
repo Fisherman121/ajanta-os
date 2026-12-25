@@ -140,6 +140,29 @@ fn decode_entities(v: &str) -> String {
     out
 }
 
+/// Where the tag starting at `start` ends. A '>' inside a quoted
+/// attribute value does not end it: Wikipedia puts whole JSON documents,
+/// with HTML inside, in its data attributes.
+fn tag_end(html: &str, start: usize) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    for (i, &b) in html.as_bytes().iter().enumerate().skip(start + 1) {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => {
+                // Only an attribute value opens a quote: after '='.
+                let before = html.as_bytes()[..i].iter().rev().find(|c| !c.is_ascii_whitespace());
+                if before == Some(&b'=') {
+                    quote = Some(b);
+                }
+            }
+            None if b == b'>' => return Some(i),
+            None => {}
+        }
+    }
+    None
+}
+
 pub fn parse(html: &str) -> Page {
     let mut b = Builder {
         page: Page { title: String::new(), blocks: Vec::new(), links: Vec::new() },
@@ -158,7 +181,7 @@ pub fn parse(html: &str) -> Page {
                 }
             }
             '<' => {
-                let end = html[i..].find('>').map(|e| i + e).unwrap_or(html.len() - 1);
+                let end = tag_end(html, i).unwrap_or(html.len() - 1);
                 let tag = &html[i + 1..end];
                 while chars.peek().map(|&(j, _)| j <= end).unwrap_or(false) {
                     chars.next();
