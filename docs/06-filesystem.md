@@ -48,3 +48,37 @@ The whole file system sits behind one `Mutex`. Waiters yield instead of spinning
 - *How would you support bigger files?* The double indirect block already allows 64 MiB; beyond that a triple indirect block, or extents (start, length pairs), which also make large sequential files cheaper to describe.
 - *What would `fsck` check?* That every block referenced by an inode is marked used, every used block is referenced exactly once, and every directory entry points at a live inode.
 - *Why put kernel information in files?* So every tool that reads files can read it, with no new system call per fact. Linux does the same with `/proc` and `/sys`.
+
+## fsck
+
+A create in AjFS is several disk writes: set a bit in the inode bitmap,
+set bits in the block bitmap, write the data, write the inode, then add
+the directory entry. Each one goes straight to the disk, so a reset in
+the middle leaves the disk in a state no single write would. The usual
+result is a leak: a bit says used, but nothing in the tree points there.
+
+`fsck` walks the tree from the root, marking every inode it reaches and
+every block those inodes point to (data blocks and the indirect tables),
+then compares the result with the two bitmaps bit by bit. It reports
+leaks, the worse case of a block in use but marked free (the next write
+would hand it out a second time), blocks claimed twice, and directory
+entries that point to an empty inode. `fsck -f` rewrites the bitmaps from
+the walk.
+
+`fsck --half-create` does the first two writes of a create and stops, so
+the problem can be shown on demand:
+
+    $ fsck --half-create
+    took inode 54 and block 1014, then stopped as if the power went
+    $ fsck
+    fsck: 45 files, 8 directories, 1014 blocks in use
+      1 inode marked used but unreachable (leaked)
+      1 block marked used but unreachable (leaked)
+    run fsck -f to rewrite the bitmaps from the tree
+
+Question: how would you stop this happening instead of repairing it?
+A journal: write all the blocks of one operation to a log first, then a
+commit record, and only then to their real places. After a reset, replay
+the committed operations in the log and drop the rest, so every operation
+either happened or didn't. ext3 and NTFS do this for metadata. AjFS
+doesn't yet, which is why it has fsck.

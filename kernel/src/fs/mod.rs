@@ -249,7 +249,9 @@ impl Fs {
     }
 }
 
+mod check;
 mod ops;
+pub use check::{fsck, half_create};
 pub use ops::*;
 
 /// Reads the superblock and makes the file system available.

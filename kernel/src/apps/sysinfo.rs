@@ -54,6 +54,24 @@ pub fn command(w: &[alloc::string::String], o: &mut String, cwd: &str) -> Result
             let (used, total) = crate::fs::usage();
             let _ = writeln!(o, "AjFS on ata0: {} KiB used of {} KiB ({}%)", used, total, used * 100 / total.max(1));
         }
+        "fsck" => {
+            if arg(1) == Some("--half-create") {
+                let (n, b) = crate::fs::half_create().map_err(|e| format!("fsck: {}", e))?;
+                let _ = writeln!(o, "took inode {} and block {}, then stopped as if the power went", n, b);
+                return Ok(());
+            }
+            let fix = arg(1) == Some("-f");
+            let r = crate::fs::fsck(fix).map_err(|e| format!("fsck: {}", e))?;
+            let _ = writeln!(o, "fsck: {} files, {} directories, {} blocks in use", r.files, r.dirs, r.blocks);
+            for p in &r.problems {
+                let _ = writeln!(o, "  {}", p);
+            }
+            let _ = writeln!(o, "{}", match (r.problems.is_empty(), r.fixed) {
+                (true, _) => "clean: every bit matches the tree",
+                (false, true) => "bitmaps rewritten from the tree",
+                (false, false) => "run fsck -f to rewrite the bitmaps from the tree",
+            });
+        }
         "uptime" => {
             let s = crate::time::uptime_ms() / 1000;
             let _ = writeln!(o, "up {}:{:02}:{:02}, {} tasks", s / 3600, s / 60 % 60, s % 60, crate::task::list().len());

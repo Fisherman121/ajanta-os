@@ -70,7 +70,7 @@ impl Fs {
     }
 }
 
-fn with<T>(f: impl FnOnce(&mut Fs) -> Result<T>) -> Result<T> {
+pub(super) fn with<T>(f: impl FnOnce(&mut Fs) -> Result<T>) -> Result<T> {
     let mut g = FS.lock();
     match g.as_mut() {
         Some(fs) => f(fs),
