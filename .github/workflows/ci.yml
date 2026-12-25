@@ -30,6 +30,10 @@ jobs:
         run: >
           node test/boot.mjs build/ajanta.img --timeout 180 --until "user task"
           --do "click:55,40;;type:hello\n;;wait:800;;type:fault\n"
+      - name: Get an address by DHCP and ping the gateway
+        run: >
+          node test/boot.mjs build/ajanta.img --timeout 180 --until "seq=4 time"
+          --do "click:55,40;;wait:2000;;type:ping 192.168.86.1\n"
       - uses: actions/upload-artifact@v4
         with:
           name: ajanta.img

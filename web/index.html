@@ -33,12 +33,15 @@
     <li>Open <b>Terminal</b> and type <code>help</code>, then <code>ls / | sort</code> or <code>lspci</code>.</li>
     <li>Type <code>spin</code> in the terminal, then open <b>Monitor</b> to watch the scheduler share the CPU.</li>
     <li>Write something in <b>Editor</b> and save it. Files you save stay on this device after a reload.</li>
+    <li>Run <code>hello</code> or <code>fault</code>: they are separate programs running in user mode.</li>
+    <li>Try <code>ifconfig</code>, <code>ping 192.168.86.1</code> or
+        <code>wget http://raw.githubusercontent.com/copy/v86/master/LICENSE</code> to use Ajanta's own network stack.</li>
     <li>On a phone, tap <b>Keyboard</b> to type, and use Flag mode in <b>Mines</b>.</li>
   </ul>
   <h2>What runs here</h2>
   <p>Everything inside the screen is Ajanta: a two-stage bootloader, a kernel with paging, a heap,
-     preemptive multitasking, drivers for the disk, display, keyboard, mouse and clock, its own file
-     system, a window system and six apps. None of it uses an existing OS or third-party crates.
+     preemptive multitasking, user-mode programs with system calls, drivers for the disk, display,
+     keyboard, mouse, network card and clock, a TCP/IP stack, its own file system, a window system and seven apps. None of it uses an existing OS or third-party crates.
      The page only provides the emulated PC, using <a href="https://github.com/copy/v86">v86</a>.</p>
 </section>
 

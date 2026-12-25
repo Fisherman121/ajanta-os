@@ -71,6 +71,9 @@ const emulator = new V86({
   screen_container: document.getElementById("screen"),
   autostart: true,
   disable_speaker: true,
+  // v86's "fetch" network: DHCP, DNS and ping are answered inside the
+  // emulator, and HTTP on port 80 is carried out with the browser's fetch.
+  net_device: { type: "ne2k", relay_url: "fetch" },
 });
 
 let line = "";

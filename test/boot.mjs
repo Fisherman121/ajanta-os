@@ -37,6 +37,7 @@ const emu = new V86({
     vga_memory_size: 8 << 20,
     autostart: true,
     disable_speaker: true,
+    net_device: { type: "ne2k", relay_url: "fetch" },
 });
 
 let log = "";
