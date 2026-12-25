@@ -19,6 +19,8 @@ pub const USER_BASE: usize = 0x4000_0000;
 pub const USER_END: usize = 0x8000_0000;
 /// A page table bit the CPU ignores, used to mark copy-on-write pages.
 const COW: u32 = 1 << 9;
+/// A page of a shared memory region: fork keeps it shared and writable.
+const SHM: u32 = 1 << 10;
 const USER_PDE: core::ops::Range<usize> = (USER_BASE >> 22)..(USER_END >> 22);
 
 #[repr(align(4096))]
@@ -183,6 +185,31 @@ impl AddressSpace {
         Some((*pte & !0xFFF) as usize)
     }
 
+    /// Maps an existing frame of a shared memory region at `virt`, adding
+    /// this space as one of its owners. Returns false if `virt` is taken.
+    pub fn map_shared(&self, virt: usize, frame_addr: usize) -> bool {
+        if !(USER_BASE..USER_END).contains(&virt) {
+            return false;
+        }
+        let e = self.entries();
+        let pdi = virt >> 22;
+        if e[pdi] & PRESENT == 0 {
+            let Some(t) = frame::alloc() else { return false };
+            unsafe { core::ptr::write_bytes(t as *mut u8, 0, PAGE) };
+            e[pdi] = t as u32 | PRESENT | WRITE | USER;
+        }
+        let pte = unsafe { &mut *((e[pdi] & !0xFFF) as *mut u32).add((virt >> 12) & 0x3FF) };
+        if *pte & PRESENT != 0 {
+            return (*pte & !0xFFF) as usize == frame_addr;
+        }
+        if !frame::share(frame_addr) {
+            return false;
+        }
+        *pte = frame_addr as u32 | PRESENT | WRITE | USER | SHM;
+        unsafe { core::arch::asm!("invlpg [{}]", in(reg) virt) };
+        true
+    }
+
     /// Unmaps the user page at `virt` and frees its frame.
     pub fn unmap_user(&self, virt: usize) {
         let pde = self.entries()[virt >> 22];
@@ -217,7 +244,7 @@ impl AddressSpace {
                 if *p & PRESENT == 0 {
                     continue;
                 }
-                if *p & WRITE != 0 {
+                if *p & WRITE != 0 && *p & SHM == 0 {
                     *p = (*p & !WRITE) | COW;
                 }
                 if !frame::share((*p & !0xFFF) as usize) {
