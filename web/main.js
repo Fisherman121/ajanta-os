@@ -104,6 +104,26 @@ emulator.add_listener("vmware-clipboard-guest", (bytes) => {
   status.textContent = `Copied ${bytes.length} bytes from Ajanta`;
 });
 
+// Touch: v86 only turns a tap into a click, so dragging a window or
+// drawing in Paint would not work on a phone. One finger acts as the
+// left mouse button here, at the point it touches. The handlers stop the
+// events before v86's own listeners on the window see them.
+const screen = document.getElementById("screen");
+function touchAt(e) {
+  const t = e.changedTouches[0];
+  const r = screen.querySelector("canvas").getBoundingClientRect();
+  emulator.bus.send("mouse-absolute", [t.clientX - r.left, t.clientY - r.top, r.width, r.height]);
+}
+for (const [type, down] of [["touchstart", true], ["touchmove", null], ["touchend", false], ["touchcancel", false]]) {
+  screen.addEventListener(type, (e) => {
+    if (e.touches.length > 1) return; // leave pinch zoom to the browser
+    e.preventDefault();
+    e.stopPropagation();
+    touchAt(e);
+    if (down !== null) emulator.bus.send("mouse-click", [down, false, false]);
+  }, { passive: false });
+}
+
 document.getElementById("keyboard").onclick = () => document.querySelector(".phone_keyboard").focus();
 document.getElementById("restart").onclick = () => emulator.restart();
 document.getElementById("reset").onclick = async () => {
