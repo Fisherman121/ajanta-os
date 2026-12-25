@@ -10,7 +10,8 @@ try it from a link, on a computer or a phone.
 
 - **Bootloader** in assembly: a two-stage MBR loader that reads the kernel with BIOS disk calls, saves the memory map and the VGA ROM font, enables A20 and enters protected mode.
 - **Kernel** in Rust (`no_std`, no third-party crates): GDT, IDT and interrupt dispatch, PIC and PIT, a physical frame allocator, paging with a null guard page, a kernel heap, and preemptive round-robin multitasking with the context switch in assembly.
-- **Drivers**: PCI enumeration, Bochs VBE framebuffer, ATA PIO disk, CMOS clock, PS/2 keyboard, mouse through the VMware absolute pointer, serial port.
+- **Drivers**: PCI enumeration, Bochs VBE framebuffer, ATA PIO disk, NE2000 network card, CMOS clock, PS/2 keyboard, mouse through the VMware absolute pointer, serial port.
+- **Networking**: an NE2000 driver and its own TCP/IP stack (ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP). `wget` downloads real files through the browser.
 - **AjFS**, its own file system with inodes, bitmaps, and indirect and double indirect blocks. Files saved in the browser survive a reload.
 - **User mode**: programs in `/bin` run in ring 3 with their own page directory and talk to the kernel through `int 0x80` system calls. One of them tries to read kernel memory and gets stopped while the OS keeps running.
 - **A window system**: a compositor task, draggable windows, minimising, Alt+Tab, a taskbar with a clock, a start menu, and seven apps: Terminal (a shell with about 30 commands, pipes, redirection and Tab completion), Files, Editor, Paint, Monitor, Mines and About.

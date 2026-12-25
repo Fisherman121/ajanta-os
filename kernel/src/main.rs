@@ -14,6 +14,7 @@ mod fs;
 mod gui;
 mod libc;
 mod mm;
+mod net;
 mod serial;
 mod keyboard;
 mod process;
@@ -63,6 +64,7 @@ pub extern "C" fn kmain(info: &'static BootInfo) -> ! {
     let t = drivers::rtc::now();
     kprintln!("[ ok ] clock: {}-{:02}-{:02} {:02}:{:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second);
     drivers::mouse::init();
+    net::init(&pci);
     step();
     if let Err(e) = fs::mount() {
         kprintln!("[fail] fs: {}", e);

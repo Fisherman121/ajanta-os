@@ -4,6 +4,7 @@ pub mod editor;
 pub mod files;
 pub mod mines;
 pub mod monitor;
+pub mod netcmds;
 pub mod paint;
 pub mod shell;
 pub mod sysinfo;

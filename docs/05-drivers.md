@@ -11,6 +11,7 @@ Files: `kernel/src/drivers/`, `serial.rs`, `keyboard.rs`
 | Clock | CMOS ports `0x70`/`0x71` | Waits out the update-in-progress flag and handles BCD and 12-hour modes. Converts to and from Unix seconds. |
 | Keyboard | PS/2 port `0x60`, IRQ 1 | Scan code set 1, see 2. |
 | Mouse | PS/2 aux port + VMware backdoor (port `0x5658`) | See below. |
+| Network | NE2000 (RTL8029) on PCI, I/O ports from BAR 0 | Remote DMA in and out of the card's 16 KiB buffer, polled by a task. See 10. |
 
 ## Why the mouse uses two interfaces
 

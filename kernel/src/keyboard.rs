@@ -26,7 +26,7 @@ struct State {
     alt: bool,
     caps: bool,
     extended: bool,
-    queue: Ring<KeyEvent, 64>,
+    queue: Ring<KeyEvent, 512>,
 }
 
 static KBD: IrqLock<State> = IrqLock::new(State {
