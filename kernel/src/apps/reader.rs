@@ -21,7 +21,7 @@ network, which hands HTTP to your browser. Sites have to allow cross-origin requ
 <li><a href=\"http://en.wikipedia.org/api/rest_v1/page/html/Operating_system\">Operating system, on Wikipedia</a></li>\
 <li><a href=\"/docs/README.md\">This OS's design notes</a> (read from the AjFS disk)</li>\
 <li><a href=\"http://raw.githubusercontent.com/copy/v86/master/Readme.md\">The v86 emulator's readme</a></li>\
-</ul><p>Click the address bar to type an address, then press Enter. Tab moves between links and Enter follows one.</p>";
+</ul><p>Click the address bar and type an address, or a few words to look them up on Wikipedia, then press Enter. Tab moves between links and Enter follows one.</p>";
 
 pub fn open(url: Option<String>) {
     crate::task::spawn("reader", move || run(url.unwrap_or_else(|| String::from(HOME))));
@@ -127,6 +127,23 @@ fn wikipedia(url: String) -> String {
     }
 }
 
+/// What the address bar means by what was typed: a full address, a file
+/// on the disk, a host name, or else words to look up on Wikipedia.
+fn address(t: &str) -> String {
+    if t.contains("://") || t.starts_with('/') || t.starts_with("about:") {
+        String::from(t)
+    } else if t.contains('.') && !t.contains(' ') {
+        format!("http://{}", t)
+    } else {
+        // Wikipedia titles start with a capital and use _ for spaces.
+        let mut title: String = t.split_whitespace().collect::<Vec<_>>().join("_");
+        if let Some(first) = title.get(..1) {
+            title = first.to_ascii_uppercase() + &title[1..];
+        }
+        format!("http://en.wikipedia.org/api/rest_v1/page/html/{}", title)
+    }
+}
+
 fn without_fragment(url: &str) -> &str {
     &url[..url.find('#').unwrap_or(url.len())]
 }
@@ -182,6 +199,13 @@ fn load(url: &str) -> (Page, String) {
             html::plain(&format!("# Could not load the page\n{}\n\nThe site does not let other sites' pages read it (no cross-origin access), so the browser running Ajanta refused it. Wikipedia articles and raw.githubusercontent.com files work.", url)),
             String::from("blocked by the browser"),
         ),
+        Ok((status, _)) if status.contains(" 404") && url.contains("wikipedia.org/api/rest_v1/page/html/") => {
+            let title = url.rsplit('/').next().unwrap_or("").replace('_', " ");
+            (
+                html::plain(&format!("# No article called {}\n\nWikipedia has no article with exactly that title. Titles match letter for letter after the first, so try another spelling or capitalisation.", title)),
+                String::from("404, not on Wikipedia"),
+            )
+        }
         Ok((status, body)) => {
             let text = String::from_utf8_lossy(&body);
             let ms = (crate::time::ticks() - t0) * 10;
@@ -356,7 +380,7 @@ pub fn run(start: String) {
                 Key::Backspace => { typed.pop(); }
                 Key::Enter => {
                     let t = typed.trim();
-                    let next = if t.contains("://") || t.starts_with('/') || t.starts_with("about:") { String::from(t) } else { format!("http://{}", t) };
+                    let next = address(t);
                     history.push(core::mem::replace(&mut url, next));
                     editing = false;
                     reload = true;
