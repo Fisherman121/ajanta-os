@@ -62,6 +62,8 @@ struct Task {
     /// Set for user programs: their page directory and output.
     space: Option<AddressSpace>,
     pipe: Option<PipeRef>,
+    /// Open files, for user programs.
+    fds: crate::fd::Table,
     kstack_top: u32,
 }
 
@@ -93,7 +95,7 @@ pub fn init() {
     let mut s = SCHED.lock();
     s.tasks.push(Box::new(Task {
         id: 0, name: "idle".into(), state: State::Running, esp: 0, slot: None, wake_at: 0, cpu_ticks: 0, locks: 0, kill_pending: false,
-        space: None, pipe: None, kstack_top: 0,
+        space: None, pipe: None, fds: Vec::new(), kstack_top: 0,
     }));
     kprintln!("[ ok ] scheduler: round robin, {} ms slices", SLICE_TICKS * 10);
 }
@@ -142,7 +144,7 @@ pub fn spawn_with_pipe(name: &str, pipe: Option<PipeRef>, f: impl FnOnce() + Sen
     s.next_id += 1;
     s.tasks.push(Box::new(Task {
         id, name: name.into(), state: State::Ready, esp, slot: Some(slot), wake_at: 0, cpu_ticks: 0,
-        locks: 0, kill_pending: false, space: None, pipe, kstack_top: (base + SLOT) as u32,
+        locks: 0, kill_pending: false, space: None, pipe, fds: Vec::new(), kstack_top: (base + SLOT) as u32,
     }));
     id
 }
@@ -362,6 +364,14 @@ pub fn set_space(space: AddressSpace) {
     let cur = s.current;
     space.activate();
     s.tasks[cur].space = Some(space);
+}
+
+/// Runs `f` with the current task's table of open files. `f` must not
+/// sleep or do file system work: the scheduler is locked meanwhile.
+pub fn with_fds<R>(f: impl FnOnce(&mut crate::fd::Table) -> R) -> Option<R> {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    Some(f(&mut s.tasks[cur].fds))
 }
 
 /// Runs `f` with the current task's address space.

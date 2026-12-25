@@ -23,6 +23,12 @@ pub const ARGS: u32 = 14;
 pub const FORK: u32 = 15;
 pub const EXEC: u32 = 16;
 pub const WAIT: u32 = 17;
+pub const READ_FD: u32 = 18;
+pub const WRITE_FD: u32 = 19;
+pub const OPEN: u32 = 20;
+pub const CLOSE: u32 = 21;
+pub const PIPE: u32 = 22;
+pub const DUP2: u32 = 23;
 
 /// Windows opened by user programs, by owning task. The compositor drops
 /// a window when its task ends; the handle here is dropped on the next open.
@@ -93,28 +99,35 @@ fn win_event(id: u32, out: u32) -> i32 {
     1
 }
 
-/// Waits for input and copies up to `len` bytes of it. Returns 0 once
-/// the input is closed and empty.
-fn read(buf: u32, len: u32) -> i32 {
+/// Reads from descriptor `fd` into the program's buffer.
+fn read(fd: u32, buf: u32, len: u32) -> i32 {
     let Some((p, n)) = user_range(buf, len) else { return EFAULT };
-    let Some(pipe) = crate::task::current_pipe() else { return 0 };
-    loop {
-        {
-            let mut q = pipe.lock();
-            if !q.input.is_empty() {
-                let k = n.min(q.input.len());
-                for i in 0..k {
-                    let b = q.input.pop_front().unwrap();
-                    unsafe { *p.add(i) = b };
-                }
-                return k as i32;
-            }
-            if q.eof {
-                return 0;
-            }
-        }
-        crate::task::sleep_ms(10);
+    let Some(file) = crate::fd::get(fd) else { return crate::fd::EBADF };
+    file.read(unsafe { core::slice::from_raw_parts_mut(p, n) })
+}
+
+fn write(fd: u32, buf: u32, len: u32) -> i32 {
+    let Some((p, n)) = user_range(buf, len) else { return EFAULT };
+    let Some(file) = crate::fd::get(fd) else { return crate::fd::EBADF };
+    file.write(unsafe { core::slice::from_raw_parts(p, n) })
+}
+
+fn open(path: u32, len: u32, mode: u32) -> i32 {
+    let Some((p, n)) = user_range(path, len) else { return EFAULT };
+    let path = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(p, n) }).into_owned();
+    match crate::fd::open(&path, mode) {
+        Ok(f) => crate::fd::install(f),
+        Err(e) => e,
     }
+}
+
+/// Makes a pipe and writes its read and write descriptors to `out`.
+fn pipe(out: u32) -> i32 {
+    let Some((p, _)) = user_range(out, 8) else { return EFAULT };
+    let (r, w) = crate::fd::pipe();
+    let fds = [crate::fd::install(r) as u32, crate::fd::install(w) as u32];
+    unsafe { core::ptr::copy_nonoverlapping(fds.as_ptr() as *const u8, p, 8) };
+    0
 }
 
 /// Copies the command line into `buf` and returns its full length.
@@ -144,21 +157,11 @@ pub fn dispatch(f: &mut Frame) {
     let (a, b, c) = (f.ebx, f.ecx, f.edx);
     let r: i32 = match f.eax {
         EXIT => {
+            crate::fd::close_all();
             crate::process::record_exit(crate::task::current_id(), a as i32);
             crate::task::exit();
         }
-        WRITE => match user_range(a, b) {
-            Some((p, n)) => {
-                let bytes = unsafe { core::slice::from_raw_parts(p, n) };
-                let text = alloc::string::String::from_utf8_lossy(bytes);
-                match crate::task::current_pipe() {
-                    Some(pipe) => pipe.lock().text.push_str(&text),
-                    None => crate::log::print(format_args!("{}", text)),
-                }
-                n as i32
-            }
-            None => EFAULT,
-        },
+        WRITE => write(1, a, b),
         SLEEP => {
             crate::task::sleep_ms(a);
             0
@@ -194,7 +197,13 @@ pub fn dispatch(f: &mut Frame) {
         },
         WIN_DRAW => win_draw(a, b, c),
         WIN_EVENT => win_event(a, b),
-        READ => read(a, b),
+        READ => read(0, a, b),
+        READ_FD => read(a, b, c),
+        WRITE_FD => write(a, b, c),
+        OPEN => open(a, b, c),
+        CLOSE => crate::fd::close(a),
+        PIPE => pipe(a),
+        DUP2 => crate::fd::dup2(a, b),
         FORK => crate::process::fork(f),
         EXEC => match (user_range(a, b), user_range(c, f.esi)) {
             (Some((pp, pn)), Some((ap, an))) => {

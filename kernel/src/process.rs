@@ -120,8 +120,10 @@ pub fn fork(f: &Frame) -> i32 {
     child.regs.eax = 0;
     let Some(space) = crate::task::with_space(|a| a.fork()).flatten() else { return -12 };
     let name = crate::task::current_name();
+    let fds = crate::task::with_fds(|t| t.clone()).unwrap_or_default();
     crate::task::spawn_with_pipe(&name, crate::task::current_pipe(), move || {
         crate::task::set_space(space);
+        crate::task::with_fds(|t| *t = fds);
         let frame = child; // on this task's own stack
         unsafe { resume_user(&frame) }
     }) as i32
@@ -156,6 +158,13 @@ pub fn wait(id: u32) -> i32 {
 /// and drops to ring 3. Returns only if memory runs out.
 fn start(elf: Vec<u8>, entry: usize, segs: Vec<Segment>) {
     crate::task::set_space(AddressSpace::new());
+    // A new program starts with the console on 0, 1 and 2; after exec it
+    // keeps the files it had.
+    crate::task::with_fds(|t| {
+        if t.is_empty() {
+            *t = crate::fd::console_table();
+        }
+    });
     let map = |v: usize| crate::task::with_space(|a| a.map_user(v)).flatten().is_some();
     for s in &segs {
         let first = s.vaddr & !(PAGE - 1);
