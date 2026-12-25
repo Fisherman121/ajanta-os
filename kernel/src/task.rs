@@ -21,6 +21,8 @@ pub struct Pipe {
     pub eof: bool,
     /// The command line it was started with, program name first.
     pub args: String,
+    /// The directory relative paths start from.
+    pub cwd: String,
 }
 
 impl Pipe {
@@ -30,6 +32,7 @@ impl Pipe {
             input: input.unwrap_or("").bytes().collect(),
             eof: input.is_some(),
             args: args.into(),
+            cwd: "/home/guest".into(),
         }
     }
 }

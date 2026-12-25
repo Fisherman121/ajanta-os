@@ -159,7 +159,7 @@ impl Shell {
                 None => None,
             };
             let to = redirect.map(|(f, append)| (self.path(f), append));
-            return match crate::process::spawn(&prog, last, input.as_deref()) {
+            return match crate::process::spawn(&prog, last, input.as_deref(), &self.cwd) {
                 Ok((id, pipe)) => Outcome::Program(id, pipe, to),
                 Err(e) => Outcome::Text(format!("{}: {}\n", last, e)),
             };

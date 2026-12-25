@@ -115,7 +115,7 @@ fn write(fd: u32, buf: u32, len: u32) -> i32 {
 fn open(path: u32, len: u32, mode: u32) -> i32 {
     let Some((p, n)) = user_range(path, len) else { return EFAULT };
     let path = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(p, n) }).into_owned();
-    match crate::fd::open(&path, mode) {
+    match crate::fd::open(&crate::process::resolve(&path), mode) {
         Ok(f) => crate::fd::install(f),
         Err(e) => e,
     }
@@ -171,7 +171,7 @@ pub fn dispatch(f: &mut Frame) {
         READ_FILE => match (user_range(a, b), user_range(c, f.esi)) {
             (Some((pp, pn)), Some((bp, bn))) => {
                 let path = unsafe { core::slice::from_raw_parts(pp, pn) };
-                match core::str::from_utf8(path).ok().and_then(|p| crate::fs::read(p).ok()) {
+                match core::str::from_utf8(path).ok().and_then(|p| crate::fs::read(&crate::process::resolve(p)).ok()) {
                     Some(data) => {
                         let n = data.len().min(bn);
                         unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), bp, n) };

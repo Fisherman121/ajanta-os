@@ -99,12 +99,21 @@ fn load(path: &str) -> Result<(Vec<u8>, usize, Vec<Segment>), String> {
     Ok((elf, entry, segs))
 }
 
+/// Turns a path a program gave into an absolute one, from the directory
+/// it was started in.
+pub fn resolve(path: &str) -> String {
+    let cwd = crate::task::current_pipe().map(|p| p.lock().cwd.clone()).unwrap_or_else(|| "/".into());
+    crate::fs::path::resolve(&cwd, path)
+}
+
 /// Starts the program at `path` with the command line `args`. If `input`
 /// is given it is all the program will read; otherwise the caller feeds
 /// the pipe. Returns the task id and the pipe.
-pub fn spawn(path: &str, args: &str, input: Option<&str>) -> Result<(u32, PipeRef), String> {
+pub fn spawn(path: &str, args: &str, input: Option<&str>, cwd: &str) -> Result<(u32, PipeRef), String> {
     let (elf, entry, segs) = load(path)?;
-    let pipe: PipeRef = Arc::new(IrqLock::new(Pipe::new(args, input)));
+    let mut p = Pipe::new(args, input);
+    p.cwd = cwd.into();
+    let pipe: PipeRef = Arc::new(IrqLock::new(p));
     let name = crate::fs::path::split(path).1;
     let id = crate::task::spawn_with_pipe(name, Some(pipe.clone()), move || start(elf, entry, segs));
     Ok((id, pipe))
@@ -132,6 +141,7 @@ pub fn fork(f: &Frame) -> i32 {
 /// Replaces the calling program with the one at `path`. Only returns if
 /// the file cannot be loaded; after that the old program is gone.
 pub fn exec(path: String, args: String) -> i32 {
+    let path = resolve(&path);
     let (elf, entry, segs) = match load(&path) {
         Ok(l) => l,
         Err(_) => return -2,
