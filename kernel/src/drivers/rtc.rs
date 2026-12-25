@@ -40,3 +40,49 @@ pub fn now() -> DateTime {
     crate::arch::irq_restore(flags);
     t
 }
+
+const DAYS_BEFORE_MONTH: [u32; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+
+fn leap(y: u32) -> bool {
+    y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+}
+
+impl DateTime {
+    /// Seconds since 1970-01-01 00:00 UTC.
+    pub fn to_unix(&self) -> u32 {
+        let y = self.year as u32;
+        let mut days = (1970..y).map(|y| if leap(y) { 366 } else { 365 }).sum::<u32>();
+        days += DAYS_BEFORE_MONTH[(self.month.clamp(1, 12) - 1) as usize] + self.day as u32 - 1;
+        if self.month > 2 && leap(y) {
+            days += 1;
+        }
+        days * 86400 + self.hour as u32 * 3600 + self.minute as u32 * 60 + self.second as u32
+    }
+
+    pub fn from_unix(t: u32) -> DateTime {
+        let mut days = t / 86400;
+        let rem = t % 86400;
+        let mut year = 1970;
+        loop {
+            let n = if leap(year) { 366 } else { 365 };
+            if days < n {
+                break;
+            }
+            days -= n;
+            year += 1;
+        }
+        let mut month = 12;
+        while month > 1 {
+            let start = DAYS_BEFORE_MONTH[month - 1] + if month > 2 && leap(year) { 1 } else { 0 };
+            if days >= start {
+                days -= start;
+                break;
+            }
+            month -= 1;
+        }
+        DateTime {
+            year: year as u16, month: month as u8, day: days as u8 + 1,
+            hour: (rem / 3600) as u8, minute: (rem / 60 % 60) as u8, second: (rem % 60) as u8,
+        }
+    }
+}
