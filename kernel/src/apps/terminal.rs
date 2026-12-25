@@ -84,20 +84,29 @@ pub fn run() {
     t.print(&motd);
     t.print("\n");
     let mut blink = 0u32;
-    // A running user program: its task id, output pipe and how much of
-    // the output has been shown.
-    let mut running: Option<(u32, crate::task::PipeRef, usize)> = None;
+    // A running user program: its task id, output pipe, how much of the
+    // output has been shown, and the file its output goes to, if any.
+    let mut running: Option<(u32, crate::task::PipeRef, usize, Option<(String, bool)>)> = None;
     loop {
-        if let Some((id, pipe, shown)) = running.as_mut() {
+        if let Some((id, pipe, shown, to)) = running.as_mut() {
             // Check for exit before reading, so the last output is not lost.
             let alive = crate::task::exists(*id);
             let (new, exit) = {
                 let p = pipe.lock();
                 (String::from(&p.text[*shown..]), p.exit)
             };
-            *shown += new.len();
-            t.print(&new);
+            if to.is_none() {
+                *shown += new.len();
+                t.print(&new);
+            }
             if !alive {
+                if let Some((file, append)) = to.take() {
+                    let out = core::mem::take(&mut pipe.lock().text);
+                    let r = if append { crate::fs::append(&file, out.as_bytes()) } else { crate::fs::write(&file, out.as_bytes()) };
+                    if let Err(e) = r {
+                        t.print(&alloc::format!("{}: {}\n", file, e));
+                    }
+                }
                 if !t.lines.last().map(|l| l.is_empty()).unwrap_or(true) {
                     t.print("\n");
                 }
@@ -106,13 +115,35 @@ pub fn run() {
                     Some(code) => t.print(&alloc::format!("[exit status {}]\n", code)),
                     None => t.print("[stopped]\n"),
                 }
+                t.input.clear();
                 running = None;
             } else {
-                win.draw(|c| t.draw(c, "", false));
+                // Typed text is shown on the last line and handed to the
+                // program a line at a time, as a terminal in cooked mode does.
+                win.draw(|c| t.draw(c, "", true));
                 if let Some(Event::Key(k)) = win.wait(50) {
-                    if k.ctrl && k.key == Key::Char(b'c') {
-                        crate::task::kill(*id);
-                        t.print("^C\n");
+                    match k.key {
+                        Key::Char(b'c') if k.ctrl => {
+                            crate::task::kill(*id);
+                            t.input.clear();
+                            t.print("^C\n");
+                        }
+                        Key::Char(b'd') if k.ctrl => {
+                            let line = core::mem::take(&mut t.input);
+                            t.print(&line);
+                            let mut p = pipe.lock();
+                            p.input.extend(line.bytes());
+                            p.eof = true;
+                        }
+                        Key::Char(ch) if !k.ctrl && t.input.len() < 256 => t.input.push(ch as char),
+                        Key::Backspace => { t.input.pop(); }
+                        Key::Enter => {
+                            let line = core::mem::take(&mut t.input);
+                            t.print(&line);
+                            t.print("\n");
+                            pipe.lock().input.extend(line.bytes().chain(Some(b'\n')));
+                        }
+                        _ => {}
                     }
                 }
                 continue;
@@ -168,7 +199,7 @@ pub fn run() {
                         win.draw(|c| t.draw(c, "", false));
                         match sh.run(&line) {
                             Outcome::Text(s) => t.print(&s),
-                            Outcome::Program(id, pipe) => running = Some((id, pipe, 0)),
+                            Outcome::Program(id, pipe, to) => running = Some((id, pipe, 0, to)),
                             Outcome::Clear => t.lines.clear(),
                             Outcome::Exit => return,
                         }

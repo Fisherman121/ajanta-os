@@ -43,6 +43,7 @@ pub extern "C" fn kmain(info: &'static BootInfo) -> ! {
     arch::pic::init();
     time::init();
     keyboard::init();
+    arch::fpu_init();
     task::init();
     arch::sti();
     scheduler_selftest();

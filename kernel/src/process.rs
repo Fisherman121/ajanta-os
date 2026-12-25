@@ -5,9 +5,14 @@ use crate::mm::PAGE;
 use crate::sync::IrqLock;
 use crate::task::{Pipe, PipeRef};
 use alloc::{string::String, sync::Arc, vec::Vec};
+use core::sync::atomic::Ordering::Relaxed;
 
 const STACK_TOP: usize = 0x7FFF_0000;
-const STACK_PAGES: usize = 16;
+/// Pages mapped for the stack at start; it can grow on demand to `STACK_MAX`.
+const STACK_PAGES: usize = 4;
+const STACK_MAX: usize = 1 << 20;
+/// The heap may grow to this size. Pages are only used once touched.
+const HEAP_MAX: usize = 64 << 20;
 
 extern "C" {
     fn enter_user(entry: u32, esp: u32) -> !;
@@ -56,11 +61,13 @@ fn parse(elf: &[u8]) -> Result<(usize, Vec<Segment>), &'static str> {
     Ok((entry, segs))
 }
 
-/// Starts the program at `path` and returns its task id and output pipe.
-pub fn spawn(path: &str) -> Result<(u32, PipeRef), String> {
+/// Starts the program at `path` with the command line `args`. If `input`
+/// is given it is all the program will read; otherwise the caller feeds
+/// the pipe. Returns the task id and the pipe.
+pub fn spawn(path: &str, args: &str, input: Option<&str>) -> Result<(u32, PipeRef), String> {
     let elf = crate::fs::read(path).map_err(|e| alloc::format!("{}", e))?;
     let (entry, segs) = parse(&elf).map_err(String::from)?;
-    let pipe: PipeRef = Arc::new(IrqLock::new(Pipe { text: String::new(), exit: None }));
+    let pipe: PipeRef = Arc::new(IrqLock::new(Pipe::new(args, input)));
     let name = crate::fs::path::split(path).1;
     let id = crate::task::spawn_with_pipe(name, Some(pipe.clone()), move || start(elf, entry, segs));
     Ok((id, pipe))
@@ -84,6 +91,12 @@ fn start(elf: Vec<u8>, entry: usize, segs: Vec<Segment>) {
             core::ptr::copy_nonoverlapping(elf.as_ptr().add(s.offset), s.vaddr as *mut u8, s.filesz);
         }
     }
+    let end = segs.iter().map(|s| s.vaddr + s.memsz).max().unwrap_or(USER_BASE);
+    let heap = (end + PAGE - 1) & !(PAGE - 1);
+    crate::task::with_space(|a| {
+        a.heap_start.store(heap, Relaxed);
+        a.brk.store(heap, Relaxed);
+    });
     for i in 1..=STACK_PAGES {
         if !map(STACK_TOP - i * PAGE) {
             return;
@@ -92,4 +105,41 @@ fn start(elf: Vec<u8>, entry: usize, segs: Vec<Segment>) {
     drop(elf);
     drop(segs);
     unsafe { enter_user(entry as u32, STACK_TOP as u32 - 16) }
+}
+
+/// Moves the end of the heap by `delta` bytes and returns the old end, or
+/// None if that would leave the heap's range. Nothing is mapped here.
+pub fn sbrk(delta: i32) -> Option<usize> {
+    crate::task::with_space(|a| {
+        let (start, old) = (a.heap_start.load(Relaxed), a.brk.load(Relaxed));
+        let new = (old as isize + delta as isize) as usize;
+        if new < start || new > start + HEAP_MAX {
+            return None;
+        }
+        if delta < 0 {
+            // Pages wholly above the new end are given back.
+            let first = (new + PAGE - 1) & !(PAGE - 1);
+            for page in (first..old).step_by(PAGE) {
+                a.unmap_user(page);
+            }
+        }
+        a.brk.store(new, Relaxed);
+        Some(old)
+    })
+    .flatten()
+}
+
+/// Called on a page fault for a page that is not present. If the address
+/// is in the heap below the break, or in the stack's reserved range, a
+/// zeroed page is mapped there and the faulting instruction runs again.
+pub fn lazy_fault(addr: usize) -> bool {
+    if !(USER_BASE..USER_END).contains(&addr) {
+        return false;
+    }
+    crate::task::with_space(|a| {
+        let in_heap = (a.heap_start.load(Relaxed)..a.brk.load(Relaxed)).contains(&addr);
+        let in_stack = (STACK_TOP - STACK_MAX..STACK_TOP).contains(&addr);
+        (in_heap || in_stack) && !a.is_mapped(addr) && a.map_user(addr & !(PAGE - 1)).is_some()
+    })
+    .unwrap_or(false)
 }

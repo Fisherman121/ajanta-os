@@ -87,3 +87,14 @@ pub fn rdtsc() -> u64 {
     unsafe { core::arch::asm!("rdtsc", out("eax") lo, out("edx") hi, options(nomem, nostack)) };
     (hi as u64) << 32 | lo as u64
 }
+
+/// Turns the x87 FPU on for user programs: no emulation (EM), native
+/// error reporting (NE) and WAIT honouring TS (MP), then a clean state.
+pub fn fpu_init() {
+    unsafe {
+        core::arch::asm!(
+            "mov eax, cr0", "and eax, 0xFFFFFFF3", "or eax, 0x22", "mov cr0, eax", "fninit",
+            out("eax") _,
+        );
+    }
+}

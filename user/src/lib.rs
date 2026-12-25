@@ -3,6 +3,11 @@
 //! can only reach the kernel through `int 0x80`.
 #![no_std]
 
+extern crate alloc;
+
+mod heap;
+
+use alloc::{string::String, vec::Vec};
 use core::arch::asm;
 use core::fmt::{self, Write};
 
@@ -51,6 +56,69 @@ pub fn time() -> u32 {
 
 pub fn free_memory_kib() -> u32 {
     syscall(8, 0, 0, 0, 0) as u32
+}
+
+/// Moves the end of the heap by `delta` bytes and returns the old end.
+/// Pages are mapped by the kernel when first touched.
+pub fn sbrk(delta: i32) -> Option<*mut u8> {
+    let r = syscall(12, delta as u32, 0, 0, 0);
+    (r > 0).then_some(r as usize as *mut u8)
+}
+
+/// Reads from standard input. Returns 0 once the input is closed.
+pub fn read(buf: &mut [u8]) -> usize {
+    syscall(13, buf.as_mut_ptr() as u32, buf.len() as u32, 0, 0).max(0) as usize
+}
+
+/// The command line, split on spaces. The first word is the program.
+pub fn args() -> Vec<String> {
+    let mut buf = [0u8; 256];
+    let n = (syscall(14, buf.as_mut_ptr() as u32, buf.len() as u32, 0, 0).max(0) as usize).min(buf.len());
+    String::from_utf8_lossy(&buf[..n]).split_whitespace().map(String::from).collect()
+}
+
+/// Standard input with a small buffer, so reading a line at a time does
+/// not make a system call per byte.
+pub struct Stdin {
+    buf: Vec<u8>,
+    done: bool,
+}
+
+impl Stdin {
+    pub const fn new() -> Stdin {
+        Stdin { buf: Vec::new(), done: false }
+    }
+
+    /// The next line without its newline, or None at the end of input.
+    pub fn line(&mut self) -> Option<String> {
+        loop {
+            if let Some(i) = self.buf.iter().position(|&b| b == b'\n') {
+                let rest = self.buf.split_off(i + 1);
+                let mut line = core::mem::replace(&mut self.buf, rest);
+                line.pop();
+                return Some(String::from_utf8_lossy(&line).into());
+            }
+            if self.done {
+                return (!self.buf.is_empty()).then(|| String::from_utf8_lossy(&core::mem::take(&mut self.buf)).into());
+            }
+            let mut chunk = [0u8; 512];
+            let n = read(&mut chunk);
+            if n == 0 {
+                self.done = true;
+            }
+            self.buf.extend_from_slice(&chunk[..n]);
+        }
+    }
+
+    /// Everything left on the input.
+    pub fn all(&mut self) -> String {
+        let mut out = String::new();
+        while let Some(l) = self.line() {
+            out.push_str(&l);
+            out.push('\n');
+        }
+        out
+    }
 }
 
 /// A window on the Ajanta desktop, drawn from a whole-frame pixel buffer.
