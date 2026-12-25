@@ -1,5 +1,6 @@
-//! Image files, decoded from scratch.
+//! Image files: PNG and baseline JPEG, decoded from scratch.
 pub mod inflate;
+pub mod jpeg;
 pub mod png;
 
 use alloc::vec::Vec;
@@ -14,8 +15,10 @@ pub struct Image {
 pub fn decode(data: &[u8]) -> Result<Image, &'static str> {
     if png::is_png(data) {
         png::decode(data)
+    } else if jpeg::is_jpeg(data) {
+        jpeg::decode(data)
     } else {
-        Err("not an image Ajanta can read (PNG)")
+        Err("not an image Ajanta can read (PNG or JPEG)")
     }
 }
 
