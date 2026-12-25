@@ -38,8 +38,13 @@ The Reader fetches a page's first six pictures after its text is on screen, one 
 
 `tools/imgcheck` compiles the kernel's decoder files for the host (they only use `core` and `alloc`) and compares their output with pixels Pillow produced, for every PNG colour type and depth, interlacing, and JPEG with 4:4:4, 4:2:2, 4:2:0, greyscale and restart markers. PNG must match exactly. JPEG must be within a mean error of 2.5 per channel, since inverse DCTs round differently and libjpeg interpolates subsampled colour where Ajanta repeats it. CI runs it on every push.
 
+## Saving PNG files
+
+Paint saves its drawings as PNG, through an encoder in `image/png.rs` and a DEFLATE compressor in `image/deflate.rs`. Each row is filtered with Sub, which turns a run of one colour into a run of zero bytes. The compressor finds repeats with a hash of the next three bytes and a chain of earlier positions with the same hash, searched up to 32 deep, and writes them with the fixed Huffman code, which needs no table in the file. A 480 by 300 drawing that is 432 KB as raw pixels comes to about 5 KB. Data with no repeats would grow under the fixed code, so the compressor then falls back to stored blocks. `imgcheck` encodes test pictures and decodes them again with Ajanta's own decoder, and the files also open in other programs.
+
 ## Questions to expect
 
 - *Why does DEFLATE need both Huffman coding and LZ77?* LZ77 removes repeated strings; Huffman coding then gives short codes to the literals, lengths and distances that are common.
 - *Why is JPEG lossy and PNG not?* Quantisation throws away precision in high frequencies, which the eye notices least. Everything else in both formats is exact.
 - *How fast is it?* An 800x600 PNG decodes in 150 to 750 ms inside the emulator, and the editor screenshot as a JPEG in about 300 ms.
+- *Why the fixed Huffman code and not a custom one?* A custom code saves a little on varied data but needs code-length tables and their own encoding. For drawings, almost all the gain comes from long matches, which the fixed code handles as well.

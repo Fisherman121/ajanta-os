@@ -212,3 +212,50 @@ pub fn decode(data: &[u8]) -> Result<Image, &'static str> {
     }
     Ok(Image { w, h, px })
 }
+
+fn crc32(parts: &[&[u8]]) -> u32 {
+    let mut c = !0u32;
+    for part in parts {
+        for &b in *part {
+            c ^= b as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 };
+            }
+        }
+    }
+    !c
+}
+
+fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&[kind, data]).to_be_bytes());
+}
+
+/// Encodes 0xRRGGBB pixels as an 8-bit RGB PNG. Each row uses the Sub
+/// filter, which turns runs of one colour into runs of zeros for the
+/// compressor.
+pub fn encode(w: usize, h: usize, px: &[u32]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(h * (w * 3 + 1));
+    for row in px.chunks(w).take(h) {
+        raw.push(1); // Sub
+        let mut left = [0u8; 3];
+        for &p in row {
+            let rgb = [(p >> 16) as u8, (p >> 8) as u8, p as u8];
+            for k in 0..3 {
+                raw.push(rgb[k].wrapping_sub(left[k]));
+            }
+            left = rgb;
+        }
+    }
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&(w as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(h as u32).to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8 bits, RGB, deflate, no interlace
+    let mut out = SIG.to_vec();
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"IDAT", &super::deflate::zlib(&raw));
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
