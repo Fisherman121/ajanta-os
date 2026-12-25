@@ -12,7 +12,8 @@ cp -r rootfs/. build/rootfs/
 cp docs/*.md build/rootfs/docs/
 # Screenshots of Ajanta itself, for the Photos app.
 mkdir -p build/rootfs/home/guest/pictures
-cp docs/images/*.png build/rootfs/home/guest/pictures/
+# reader.png shows a Wikipedia photo with its own license, so it stays off the disk.
+for f in docs/images/*.png; do [ "$(basename "$f")" = reader.png ] || cp "$f" build/rootfs/home/guest/pictures/; done
 mkdir -p build/rootfs/bin
 for p in user/src/bin/*.rs; do
     n=$(basename "$p" .rs)
