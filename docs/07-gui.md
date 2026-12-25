@@ -50,3 +50,5 @@ One fixed nine-colour palette (in `gui/mod.rs`): paper, a darker paper for the d
 
 - *Why one compositor task instead of apps drawing to the screen?* Only one place decides stacking and clipping, and a misbehaving app cannot draw over another window.
 - *What is the cost of full-frame recomposition?* About 0.5 M pixel writes per frame; fine at the rate apps change. Dirty rectangles would be the next optimisation.
+
+**Photos** shows the PNG, JPEG and PPM files in a folder one at a time; the decoders are described in 11.

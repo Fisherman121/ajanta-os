@@ -14,7 +14,8 @@ try it from a link, on a computer or a phone.
 - **Networking**: an NE2000 driver and its own TCP/IP stack (ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP). `wget` downloads real files through the browser.
 - **AjFS**, its own file system with inodes, bitmaps, and indirect and double indirect blocks. Files saved in the browser survive a reload.
 - **User mode**: programs in `/bin` run in ring 3 with their own page directory and talk to the kernel through `int 0x80` system calls. One of them tries to read kernel memory and gets stopped while the OS keeps running. Programs get a heap whose pages are mapped on first touch, read typed input and pipelines, and can use floating point, since the FPU state is saved on every task switch (`calc` is an interactive calculator). `fork` shares memory copy-on-write, and `sh` is a shell in ring 3 that runs programs with fork, exec and wait and connects them with pipes and file descriptors.
-- **A window system**: a compositor task, draggable windows, minimising, Alt+Tab, a taskbar with a clock, a start menu, and eight apps: Terminal (a shell with about 30 commands, pipes, redirection and Tab completion), Files, Editor, Reader (a small web browser), Paint, Monitor, Mines and About.
+- **A window system**: a compositor task, draggable windows, minimising, Alt+Tab, a taskbar with a clock, a start menu, and nine apps: Terminal (a shell with about 30 commands, pipes, redirection and Tab completion), Files, Editor, Reader (a small web browser that shows pictures), Paint, Photos, Monitor, Mines and About.
+- **Pictures**: its own PNG decoder (with a DEFLATE decompressor) and baseline JPEG decoder (Huffman decoding, fixed-point inverse DCT), checked in CI against reference pixels.
 
 | | |
 |---|---|
@@ -59,7 +60,12 @@ kernel/src/drivers/    PCI, display, ATA, RTC, mouse
 kernel/src/fs/         AjFS
 kernel/src/gui/        canvas, window manager, compositor, desktop, boot screen
 kernel/src/apps/       shell and the desktop apps
+kernel/src/net/        NE2000 driver and the TCP/IP stack
+kernel/src/image/      PNG, DEFLATE and JPEG decoders
+kernel/src/process.rs  ELF loading, fork, exec, wait; syscall.rs and fd.rs beside it
+user/                  the user-mode runtime and the programs in /bin
 tools/mkimage/         host tool: flattens the kernel, writes AjFS, builds the disk
+tools/imgcheck/        host tool: checks the image decoders against test/images
 web/                   the page that boots it in v86
 test/boot.mjs          headless boot test used by CI
 ```
