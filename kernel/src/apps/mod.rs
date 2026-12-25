@@ -2,6 +2,7 @@
 pub mod about;
 pub mod editor;
 pub mod files;
+pub mod highlight;
 pub mod html;
 pub mod mines;
 pub mod monitor;
