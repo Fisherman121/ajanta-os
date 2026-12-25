@@ -8,7 +8,8 @@ const INODES: usize = 1024;
 const INODE_BITMAP: usize = 1;
 const BLOCK_BITMAP: usize = 2;
 const INODE_TABLE: usize = 4;
-const DATA_START: usize = INODE_TABLE + INODES * 64 / BLOCK;
+/// The inode table, then the journal (a header block and 64 slots), then data.
+const DATA_START: usize = INODE_TABLE + INODES * 64 / BLOCK + 1 + 64;
 const DIRECT: usize = 11;
 const PER: usize = BLOCK / 4;
 const KIND_FILE: u16 = 1;
@@ -128,7 +129,7 @@ pub fn build(region: &mut [u8], root: &Path) -> usize {
     let files = b.add_dir(root_ino, root);
     let sb = &mut b.img[0..32];
     put32(sb, 0, MAGIC);
-    put32(sb, 4, 2); // version
+    put32(sb, 4, 3); // version
     put32(sb, 8, blocks as u32);
     put32(sb, 12, INODES as u32);
     files
