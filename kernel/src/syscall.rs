@@ -35,6 +35,7 @@ pub const FUTEX_WAKE: u32 = 26;
 pub const SIGNAL: u32 = 27;
 pub const SIGRETURN: u32 = 28;
 pub const SHM_OPEN: u32 = 29;
+pub const READDIR: u32 = 30;
 
 /// Windows opened by user programs, by owning task. The compositor drops
 /// a window when its task ends; the handle here is dropped on the next open.
@@ -124,6 +125,27 @@ fn open(path: u32, len: u32, mode: u32) -> i32 {
     match crate::fd::open(&crate::process::resolve(&path), mode) {
         Ok(f) => crate::fd::install(f),
         Err(e) => e,
+    }
+}
+
+/// Lists a directory into `buf`: one entry per line, with a / after the
+/// names of directories. Returns the length of the whole listing, which
+/// may be more than fitted.
+fn readdir(path: u32, len: u32, buf: u32, cap: u32) -> i32 {
+    let (Some((p, n)), Some((out, room))) = (user_range(path, len), user_range(buf, cap)) else { return EFAULT };
+    let path = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(p, n) }).into_owned();
+    match crate::fs::list(&crate::process::resolve(&path)) {
+        Ok(entries) => {
+            let mut text = String::new();
+            for e in entries {
+                text.push_str(&e.name);
+                text.push_str(if e.is_dir { "/\n" } else { "\n" });
+            }
+            let k = text.len().min(room);
+            unsafe { core::ptr::copy_nonoverlapping(text.as_ptr(), out, k) };
+            text.len() as i32
+        }
+        Err(_) => ENOENT,
     }
 }
 
@@ -229,6 +251,7 @@ pub fn dispatch(f: &mut Frame) {
             Some(name) => crate::process::shm_open(name, c as usize),
             None => EFAULT,
         },
+        READDIR => readdir(a, b, c, f.esi),
         FORK => crate::process::fork(f),
         EXEC => match (user_range(a, b), user_range(c, f.esi)) {
             (Some((pp, pn)), Some((ap, an))) => {
