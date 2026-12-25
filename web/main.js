@@ -1,0 +1,96 @@
+// Boots the Ajanta disk image in v86 and keeps the file system part of the
+// disk in IndexedDB, so files saved inside the OS survive a reload.
+import { V86 } from "./vendor/v86/libv86.mjs";
+
+const FS_OFFSET = 2048 * 512; // the file system starts at LBA 2048
+const TZ_OFFSET = 0x1b8;      // where the kernel reads the UTC offset
+const status = document.getElementById("status");
+
+function db() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("ajanta", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("disk");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idb(mode, fn) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const tx = d.transaction("disk", mode);
+    const req = fn(tx.objectStore("disk"));
+    tx.oncomplete = () => resolve(req && req.result);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function loadImage() {
+  const res = await fetch("ajanta.img.gz");
+  const stream = res.body.pipeThrough(new DecompressionStream("gzip"));
+  const image = new Uint8Array(await new Response(stream).arrayBuffer());
+  // Bootloader and kernel always come from the fresh image; the file
+  // system comes from the saved copy if there is one.
+  try {
+    const saved = await idb("readonly", (s) => s.get("fs"));
+    if (saved && saved.byteLength === image.length - FS_OFFSET) {
+      image.set(new Uint8Array(saved), FS_OFFSET);
+      status.textContent = "Restored your saved files";
+    }
+  } catch (e) {
+    console.warn("no saved disk", e);
+  }
+  const minutesEast = -new Date().getTimezoneOffset();
+  new DataView(image.buffer).setInt16(TZ_OFFSET, minutesEast, true);
+  return image;
+}
+
+let saveTimer = null;
+function scheduleSave(image) {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      await idb("readwrite", (s) => s.put(image.slice(FS_OFFSET).buffer, "fs"));
+      status.textContent = "Saved to this browser";
+    } catch (e) {
+      status.textContent = "Could not save files in this browser";
+    }
+  }, 1500);
+}
+
+const image = await loadImage();
+status.textContent = "Booting";
+
+const emulator = new V86({
+  wasm_path: "vendor/v86/v86.wasm",
+  bios: { url: "vendor/v86/seabios.bin" },
+  vga_bios: { url: "vendor/v86/vgabios.bin" },
+  hda: { buffer: image.buffer },
+  memory_size: 64 << 20,
+  vga_memory_size: 8 << 20,
+  screen_container: document.getElementById("screen"),
+  autostart: true,
+  disable_speaker: true,
+});
+
+let line = "";
+emulator.add_listener("serial0-output-byte", (b) => {
+  const c = String.fromCharCode(b);
+  if (c === "\n") {
+    if (line.startsWith("[ ok ]") || line.startsWith("[fail]")) status.textContent = line;
+    if (line.includes("AJANTA LOGIN")) status.textContent = "Press Enter or click Log in";
+    if (line.includes("AJANTA READY")) status.textContent = "Running";
+    line = "";
+  } else if (c !== "\r") {
+    line += c;
+  }
+});
+emulator.add_listener("ide-write-end", () => scheduleSave(image));
+
+document.getElementById("keyboard").onclick = () => document.querySelector(".phone_keyboard").focus();
+document.getElementById("restart").onclick = () => emulator.restart();
+document.getElementById("reset").onclick = async () => {
+  if (!confirm("Erase the files you saved in Ajanta on this device?")) return;
+  await idb("readwrite", (s) => s.delete("fs"));
+  location.reload();
+};
