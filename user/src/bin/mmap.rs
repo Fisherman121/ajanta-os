@@ -1,7 +1,7 @@
 //! Shows a file mapped with mmap being read from the disk a page at a
 //! time. `mmap <file>` maps it, reads the first line, then the whole file,
 //! and after each step prints how many pages the kernel has read in, from
-//! /proc/self/status.
+//! /proc/self/status, then the process's memory map from /proc/self/maps.
 #![no_std]
 #![no_main]
 extern crate alloc;
@@ -29,6 +29,9 @@ fn main() -> i32 {
     println!("pages read after the first line: {}", pages_read());
     let lines = data.iter().filter(|&&b| b == b'\n').count();
     println!("{} lines in all; pages read after the whole file: {}", lines, pages_read());
+    let mut buf = [0u8; 1024];
+    let n = user::read_file("/proc/self/maps", &mut buf).max(0) as usize;
+    println!("/proc/self/maps:\n{}", core::str::from_utf8(&buf[..n]).unwrap_or(""));
     0
 }
 user::entry!(main);

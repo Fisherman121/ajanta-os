@@ -266,6 +266,29 @@ pub fn mmap(path: &str) -> Result<(usize, usize), i32> {
     .unwrap_or(Err(-14))
 }
 
+/// The regions of task `id`'s address space, one per line, as in Linux's
+/// /proc/<pid>/maps: start-end, then what is there.
+pub fn maps(id: u32) -> Option<String> {
+    use core::fmt::Write;
+    crate::task::with_space_of(id, |a| {
+        let mut out = String::new();
+        let (heap, brk) = (a.heap_start.load(Relaxed), a.brk.load(Relaxed));
+        let _ = writeln!(out, "{:08x}-{:08x} program", USER_BASE, heap);
+        let _ = writeln!(out, "{:08x}-{:08x} heap", heap, brk);
+        for (start, len, path) in a.maps.lock().iter() {
+            let _ = writeln!(out, "{:08x}-{:08x} {}", start, (start + len + PAGE - 1) & !(PAGE - 1), path);
+        }
+        for (i, (name, frames)) in SHM_TABLE.lock().iter().enumerate() {
+            let base = SHM_BASE + i * SHM_SLOT;
+            if a.is_mapped(base) {
+                let _ = writeln!(out, "{:08x}-{:08x} shared memory \"{}\"", base, base + frames.len() * PAGE, name);
+            }
+        }
+        let _ = writeln!(out, "{:08x}-{:08x} stack (grows down to {:08x})", STACK_TOP - PAGE * STACK_PAGES, STACK_TOP, STACK_TOP - STACK_MAX);
+        out
+    })
+}
+
 /// A fault in a mapped file: reads that page of the file and maps it.
 /// Called with interrupts on, as the disk read can take a while.
 pub fn file_fault(addr: usize) -> bool {

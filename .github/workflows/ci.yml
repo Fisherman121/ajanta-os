@@ -116,6 +116,11 @@ jobs:
           node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
           --do "click:55,40;;type:mmap > m.txt\n;;wait:4000"
           --disk-has "pages read after the first line: 1"
+      - name: /proc/self/maps lists a mapped file
+        run: >
+          node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
+          --do "click:55,40;;type:mmap > m.txt\n;;wait:4000"
+          --disk-has "60000000-60006000 /docs/09-user-mode.md"
       - name: Get an address by DHCP and ping the gateway
         run: >
           node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
