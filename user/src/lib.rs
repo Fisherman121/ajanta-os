@@ -95,6 +95,47 @@ pub fn wait(pid: u32) -> i32 {
     syscall(17, pid, 0, 0, 0)
 }
 
+pub const STDIN: u32 = 0;
+pub const STDOUT: u32 = 1;
+
+/// How `open` treats the file.
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Read = 0,
+    /// Create the file, or empty it if it exists.
+    Write = 1,
+    Append = 2,
+}
+
+/// Opens a file and returns its descriptor, or a negative error.
+pub fn open(path: &str, mode: Mode) -> i32 {
+    syscall(20, path.as_ptr() as u32, path.len() as u32, mode as u32, 0)
+}
+
+pub fn close(fd: u32) -> i32 {
+    syscall(21, fd, 0, 0, 0)
+}
+
+/// Reads from a descriptor. Returns 0 at the end of the input.
+pub fn read_fd(fd: u32, buf: &mut [u8]) -> i32 {
+    syscall(18, fd, buf.as_mut_ptr() as u32, buf.len() as u32, 0)
+}
+
+pub fn write_fd(fd: u32, data: &[u8]) -> i32 {
+    syscall(19, fd, data.as_ptr() as u32, data.len() as u32, 0)
+}
+
+/// Makes a pipe: returns its read end and its write end.
+pub fn pipe() -> Option<(u32, u32)> {
+    let mut fds = [0u32; 2];
+    (syscall(22, fds.as_mut_ptr() as u32, 0, 0, 0) == 0).then_some((fds[0], fds[1]))
+}
+
+/// Makes descriptor `new` refer to the file `old` refers to.
+pub fn dup2(old: u32, new: u32) -> i32 {
+    syscall(23, old, new, 0, 0)
+}
+
 /// Standard input with a small buffer, so reading a line at a time does
 /// not make a system call per byte.
 pub struct Stdin {
@@ -199,6 +240,22 @@ macro_rules! print {
 #[macro_export]
 macro_rules! println {
     ($($t:tt)*) => {{ $crate::print!($($t)*); $crate::write("\n"); }};
+}
+
+pub struct Err;
+
+impl Write for Err {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        write_fd(2, s.as_bytes());
+        Ok(())
+    }
+}
+
+/// Prints to descriptor 2, which stays on the console when a shell sends
+/// the output somewhere else.
+#[macro_export]
+macro_rules! eprintln {
+    ($($t:tt)*) => {{ let _ = core::fmt::Write::write_fmt(&mut $crate::Err, format_args!($($t)*)); $crate::write_fd(2, b"\n"); }};
 }
 
 /// Defines `_start`, which calls `main` and exits with its result.
