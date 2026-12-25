@@ -1,7 +1,10 @@
 //! AjFS: the Ajanta file system. See layout.rs for the on-disk format.
 //!
-//! Every change is written straight through to the disk, so nothing is
-//! lost if the page is closed. Recently used blocks stay in a small cache.
+//! Every change is written through to the disk when its call returns, so
+//! nothing is lost if the page is closed. Recently used blocks stay in a
+//! small cache. On a version 3 disk each call is one transaction: the
+//! blocks it changes are logged to the journal and committed together
+//! (see journal.rs), so a reset leaves either all of a change or none.
 pub mod layout;
 pub mod path;
 mod proc;
@@ -53,6 +56,11 @@ struct Fs {
     blocks: u32,
     cache: Vec<(u32, u32, Box<[u8; BLOCK]>)>, // (block, last use, data)
     clock: u32,
+    /// False on a version 2 disk, which has no journal.
+    journal: bool,
+    /// The first block that holds file data, for fsck.
+    data_start: u32,
+    tx: Option<journal::Tx>,
 }
 
 static FS: Mutex<Option<Fs>> = Mutex::new(None);
@@ -60,6 +68,11 @@ const CACHE: usize = 64;
 
 impl Fs {
     fn read_block(&mut self, b: u32) -> Result<[u8; BLOCK]> {
+        // A block changed in the open transaction is only in memory until
+        // commit, and the cache may have dropped it, so look there first.
+        if let Some(d) = self.tx.as_ref().and_then(|t| t.staged(b)) {
+            return Ok(*d);
+        }
         self.clock += 1;
         let now = self.clock;
         if let Some(e) = self.cache.iter_mut().find(|e| e.0 == b) {
@@ -73,6 +86,16 @@ impl Fs {
     }
 
     fn write_block(&mut self, b: u32, data: &[u8; BLOCK]) -> Result<()> {
+        if let Some(tx) = self.tx.as_mut() {
+            if !tx.is_fresh(b) {
+                tx.stage(b, data);
+                self.remember(b, data);
+                return Ok(());
+            }
+            // A block allocated in this transaction is reachable only once
+            // the transaction commits, so it can go straight to its place:
+            // ext3 calls this ordered mode.
+        }
         ata::write(FS_LBA + b * 2, data).map_err(|_| Error::Io)?;
         self.remember(b, data);
         Ok(())
@@ -128,6 +151,17 @@ impl Fs {
     }
 
     fn clear_bit(&mut self, first: u32, n: u32) -> Result<()> {
+        // Blocks freed in a transaction are released at commit, so the same
+        // call can't hand one out again while the old inode on disk still
+        // points to it.
+        if let Some(tx) = self.tx.as_mut().filter(|_| first == BLOCK_BITMAP) {
+            tx.free_later(n);
+            return Ok(());
+        }
+        self.clear_bit_now(first, n)
+    }
+
+    fn clear_bit_now(&mut self, first: u32, n: u32) -> Result<()> {
         let per = BLOCK as u32 * 8;
         let mut blk = self.read_block(first + n / per)?;
         let i = (n % per) as usize;
@@ -137,6 +171,9 @@ impl Fs {
 
     fn alloc_block(&mut self) -> Result<u32> {
         let b = self.take_bit(BLOCK_BITMAP, BLOCK_BITMAP_BLOCKS, self.blocks)?;
+        if let Some(tx) = self.tx.as_mut() {
+            tx.mark_fresh(b);
+        }
         self.write_block(b, &[0; BLOCK])?;
         Ok(b)
     }
@@ -250,8 +287,10 @@ impl Fs {
 }
 
 mod check;
+mod journal;
 mod ops;
 pub use check::{fsck, half_create};
+pub use journal::crash_test;
 pub use ops::*;
 
 /// Reads the superblock and makes the file system available.
@@ -259,10 +298,20 @@ pub fn mount() -> Result<()> {
     let mut sb = [0u8; BLOCK];
     ata::read(FS_LBA, &mut sb).map_err(|_| Error::Io)?;
     let u = |o: usize| u32::from_le_bytes(sb[o..o + 4].try_into().unwrap());
-    if u(0) != MAGIC || u(4) != VERSION {
+    if u(0) != MAGIC || !(2..=VERSION).contains(&u(4)) {
         return Err(Error::NotFound);
     }
-    *FS.lock() = Some(Fs { blocks: u(8), cache: vec![], clock: 0 });
+    let journal = u(4) >= 3;
+    let mut fs = Fs { blocks: u(8), cache: vec![], clock: 0, journal, data_start: if journal { DATA_START } else { JOURNAL }, tx: None };
+    if journal {
+        match fs.replay()? {
+            0 => {}
+            n => kprintln!("[ ok ] fs: replayed {} blocks from the journal", n),
+        }
+    } else {
+        kprintln!("[warn] fs: version 2 disk, mounted without a journal");
+    }
+    *FS.lock() = Some(fs);
     let (used, total) = usage();
     kprintln!("[ ok ] fs: AjFS mounted, {} of {} KiB used", used, total);
     Ok(())
