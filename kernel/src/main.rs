@@ -6,10 +6,12 @@ extern crate alloc;
 
 #[macro_use]
 mod log;
+mod apps;
 mod arch;
 mod bootinfo;
 mod drivers;
 mod fs;
+mod gui;
 mod libc;
 mod mm;
 mod serial;
@@ -47,25 +49,29 @@ pub extern "C" fn kmain(info: &'static BootInfo) -> ! {
         kprintln!("  pci {:02x}:{:02x}.{} {:04x}:{:04x} {}", d.bus, d.slot, d.func, d.vendor, d.device,
                   drivers::pci::class_name(d.class, d.subclass));
     }
-    drivers::display::init(&pci);
+    let have_display = drivers::display::init(&pci);
+    gui::canvas::set_font(info.font());
+    let step = || if have_display { gui::boot::show(); time::spin_ms(120); };
+    step();
     match drivers::ata::init() {
         Some(n) => kprintln!("[ ok ] disk: ATA primary master, {} MiB", n / 2048),
         None => kprintln!("[fail] disk: no ATA drive"),
     }
+    drivers::rtc::load_utc_offset();
+    step();
     let t = drivers::rtc::now();
     kprintln!("[ ok ] clock: {}-{:02}-{:02} {:02}:{:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second);
     drivers::mouse::init();
+    step();
     if let Err(e) = fs::mount() {
         kprintln!("[fail] fs: {}", e);
     }
     fs_selftest();
-    kprintln!("AJANTA READY");
-    loop {
-        while let Some(k) = keyboard::poll() {
-            kprintln!("key {:?}", k.key);
-        }
-        unsafe { core::arch::asm!("hlt") };
-    }
+    step();
+    time::spin_ms(400);
+    gui::boot::login();
+    task::spawn("compositor", gui::compositor::run);
+    task::become_idle()
 }
 
 /// Two tasks that never yield must both make progress: that only happens if
