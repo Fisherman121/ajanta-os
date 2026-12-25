@@ -69,6 +69,7 @@ System:   ps  kill [-INT] <id>  renice <0-3> <id>  mem  uptime  date  uname
 Network:  ifconfig  ping <host>  host <name>  wget [-O file] <url>
 Desktop:  open <app>  edit <file>  read <url>  clear  history  reboot  exit
 Pipes:    ls | grep txt | wc        Redirect:  echo hi > note.txt   >> appends
+          programs work in pipes too: http example.com | wc
 Programs: ls /bin, then run one by name: hello  primes  motd  fault
           calc  memtest  top  bench  http <url>  uniq (sort | uniq -c)
           games: life  snake  maze
@@ -150,8 +151,9 @@ impl Shell {
             (None, Some(i)) => (&line[..i], Some((line[i + 1..].trim(), false))),
             _ => (line, None),
         };
-        // A program from /bin (or a path) runs as its own user process. It
-        // can be the last stage of a pipeline, reading the earlier output.
+        // A program from /bin (or a path) runs as its own user process. As
+        // the last stage it runs in the foreground and can read the keyboard;
+        // earlier stages run to the end first (see `run_to_end`).
         let (head, last) = match cmdline.rfind('|') {
             Some(i) => (Some(&cmdline[..i]), cmdline[i + 1..].trim()),
             None => (None, cmdline.trim()),
@@ -197,8 +199,9 @@ impl Shell {
             if w.is_empty() {
                 return Err("syntax error near |\n".into());
             }
-            if self.program(stage).is_some() {
-                return Err(format!("{}: a program can only be the last stage\n", w[0]));
+            if let Some(prog) = self.program(stage) {
+                input = Some(self.run_to_end(&prog, stage.trim(), input.as_deref().unwrap_or(""))?);
+                continue;
             }
             match self.command(&w, input.as_deref()) {
                 Ok(out) => input = Some(out),
@@ -206,6 +209,16 @@ impl Shell {
             }
         }
         Ok(input.unwrap_or_default())
+    }
+
+    /// Runs a program that isn't the last stage: it reads `input` to its
+    /// end, and what it writes becomes the next stage's input. The terminal
+    /// waits for it, so this suits programs that finish on their own.
+    fn run_to_end(&self, prog: &str, cmd: &str, input: &str) -> Result<String, String> {
+        let (id, pipe) = crate::process::spawn(prog, cmd, Some(input), &self.cwd).map_err(|e| format!("{}: {}\n", cmd, e))?;
+        crate::process::wait(id);
+        let out = core::mem::take(&mut pipe.lock().text);
+        Ok(out)
     }
 
     fn command(&mut self, w: &[String], input: Option<&str>) -> Res {
