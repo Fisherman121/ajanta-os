@@ -12,9 +12,9 @@ try it from a link, on a computer or a phone.
 - **Kernel** in Rust (`no_std`, no third-party crates): GDT, IDT and interrupt dispatch, PIC and PIT, a physical frame allocator, paging with a null guard page, a kernel heap, and preemptive round-robin multitasking with the context switch in assembly.
 - **Drivers**: PCI enumeration, Bochs VBE framebuffer, ATA PIO disk, NE2000 network card, CMOS clock, PS/2 keyboard, mouse through the VMware absolute pointer, serial port.
 - **Networking**: an NE2000 driver and its own TCP/IP stack (ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP). `wget` downloads real files through the browser.
-- **AjFS**, its own file system with inodes, bitmaps, and indirect and double indirect blocks. Files saved in the browser survive a reload, `/proc` shows the kernel's state as files, and `fsck` checks the bitmaps against the tree and repairs them.
-- **User mode**: programs in `/bin` run in ring 3 with their own page directory and talk to the kernel through `int 0x80` system calls. One of them tries to read kernel memory and gets stopped while the OS keeps running. Programs get a heap whose pages are mapped on first touch, read typed input and pipelines, and can use floating point, since the FPU state is saved on every task switch (`calc` is an interactive calculator, and `basic` runs BASIC programs written in Editor). `fork` shares memory copy-on-write, threads share an address space and lock with futexes, processes can share named memory, programs can catch Ctrl+C with a signal handler, a TCP connection is a file descriptor (`http` is a ring 3 HTTP client), `top` builds its process list from `/proc`, `maze` is a first-person raycaster drawn from user mode, and `sh` is a shell in ring 3 that runs programs with fork, exec and wait and connects them with pipes and file descriptors.
-- **A window system**: a compositor task, draggable windows, minimising, Alt+Tab, a taskbar with a clock, a start menu, and nine apps: Terminal (a shell with about 30 commands, pipes, redirection and Tab completion), Files, Editor (colours BASIC, Rust and Markdown, with find, undo and Run for BASIC), Reader (a small web browser that shows pictures), Paint, Photos, Monitor, Mines and About.
+- **AjFS**, its own file system with inodes, bitmaps, and indirect and double indirect blocks, and a write-ahead journal, so a reset in the middle of a write leaves all of it or none (`fsck --crash-test` resets mid-write to show the replay). Files saved in the browser survive a reload, `/proc` shows the kernel's state as files, and `fsck` checks the bitmaps against the tree.
+- **User mode**: programs in `/bin` run in ring 3 with their own page directory and talk to the kernel through `int 0x80` system calls. One of them tries to read kernel memory and gets stopped while the OS keeps running. Programs get a heap whose pages are mapped on first touch, read typed input and pipelines, and can use floating point, since the FPU state is saved on every task switch (`calc` is an interactive calculator, and `basic` runs BASIC programs written in Editor). `fork` shares memory copy-on-write, threads share an address space and lock with futexes, processes can share named memory, programs can catch Ctrl+C with a signal handler, a TCP connection is a file descriptor (`http` is a ring 3 HTTP client), `mmap` maps a file and reads each page from disk on first touch, `top` builds its process list from `/proc`, `maze` is a first-person raycaster drawn from user mode, and `sh` is a shell in ring 3 that runs programs with fork, exec and wait and connects them with pipes and file descriptors.
+- **A window system**: a compositor task, draggable windows, minimising, Alt+Tab, a taskbar with a clock, a start menu, and nine apps: Terminal (a shell with about 30 commands, pipes, redirection and Tab completion), Files, Editor (colours BASIC, Rust and Markdown, with find, undo and Run for BASIC), Reader (a small web browser that shows pictures), Paint (with a flood fill), Photos, Monitor, Mines and About.
 - **Pictures**: its own PNG decoder and encoder (with a DEFLATE decompressor and compressor, so Paint saves PNG) and baseline JPEG decoder (Huffman decoding, fixed-point inverse DCT), checked in CI against reference pixels.
 
 | | |
@@ -27,9 +27,11 @@ try it from a link, on a computer or a phone.
 The Reader screenshot shows the Wikipedia article on the Ajanta Caves, whose
 photo keeps the license given on Wikipedia.
 
-About 13,000 lines of Rust and 360 lines of assembly. The only code that is not
+About 13,600 lines of Rust and 360 lines of assembly. The only code that is not
 part of Ajanta is the emulator that hosts it in the page (v86, vendored in
 `web/vendor/v86` with its license) and Rust's own `core` and `alloc`.
+
+`bench` times the basics from ring 3 in the browser: a system call takes about 0.9 µs, a page fault 7 µs, a pipe round trip between two processes 40 µs, and fork, exit and wait 0.75 ms ([how the pipe went from 10 ms to 40 µs](docs/13-measuring.md)).
 
 ## Design notes
 
