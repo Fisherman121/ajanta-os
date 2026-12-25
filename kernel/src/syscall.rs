@@ -29,6 +29,9 @@ pub const OPEN: u32 = 20;
 pub const CLOSE: u32 = 21;
 pub const PIPE: u32 = 22;
 pub const DUP2: u32 = 23;
+pub const THREAD: u32 = 24;
+pub const FUTEX_WAIT: u32 = 25;
+pub const FUTEX_WAKE: u32 = 26;
 
 /// Windows opened by user programs, by owning task. The compositor drops
 /// a window when its task ends; the handle here is dropped on the next open.
@@ -204,6 +207,9 @@ pub fn dispatch(f: &mut Frame) {
         CLOSE => crate::fd::close(a),
         PIPE => pipe(a),
         DUP2 => crate::fd::dup2(a, b),
+        THREAD => crate::process::thread(a, b, c),
+        FUTEX_WAIT => crate::process::futex_wait(a, b),
+        FUTEX_WAKE => crate::process::futex_wake(a, b),
         FORK => crate::process::fork(f),
         EXEC => match (user_range(a, b), user_range(c, f.esi)) {
             (Some((pp, pn)), Some((ap, an))) => {

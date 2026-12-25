@@ -42,6 +42,11 @@ jobs:
           node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
           --do "click:55,40;;type:forktest > f.txt\n;;wait:4000;;type:sh\n;;wait:800;;type:cat f.txt | uniq -c > c.txt\n;;wait:2500"
           --disk-has "1 forktest ok"
+      - name: Threads share memory and the futex mutex keeps a count exact
+        run: >
+          node test/boot.mjs build/ajanta.img --timeout 200 --until "ACTIONS DONE"
+          --do "click:55,40;;type:threads > t.txt\n;;wait:40000;;type:cat t.txt\n;;wait:800"
+          --disk-has "threads ok"
       - name: Get an address by DHCP and ping the gateway
         run: >
           node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
