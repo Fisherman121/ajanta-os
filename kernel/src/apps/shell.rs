@@ -67,7 +67,7 @@ System:   ps  kill [-INT] <id>  renice <0-3> <id>  mem  uptime  date  uname  lsp
 Network:  ifconfig  ping <host>  host <name>  wget [-O file] <url>
 Desktop:  open <app>  edit <file>  read <url>  clear  history  reboot  exit
 Pipes:    ls | grep txt | wc        Redirect:  echo hi > note.txt   >> appends
-Programs: ls /bin, then run one by name: hello  primes  motd  fault  life  snake  top
+Programs: ls /bin, then run one by name: hello  primes  motd  fault  life  snake  top  http
           calc  memtest  uniq (cat file | sort | uniq -c)  forktest  threads  sigtest  shmtest
           sh: a user-mode shell with | < > >>, e.g. cat /docs/README.md | wc
           basic: runs BASIC programs, e.g. cd basic, then basic primes.bas

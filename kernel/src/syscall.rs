@@ -36,6 +36,7 @@ pub const SIGNAL: u32 = 27;
 pub const SIGRETURN: u32 = 28;
 pub const SHM_OPEN: u32 = 29;
 pub const READDIR: u32 = 30;
+pub const CONNECT: u32 = 31;
 
 /// Windows opened by user programs, by owning task. The compositor drops
 /// a window when its task ends; the handle here is dropped on the next open.
@@ -123,6 +124,17 @@ fn open(path: u32, len: u32, mode: u32) -> i32 {
     let Some((p, n)) = user_range(path, len) else { return EFAULT };
     let path = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(p, n) }).into_owned();
     match crate::fd::open(&crate::process::resolve(&path), mode) {
+        Ok(f) => crate::fd::install(f),
+        Err(e) => e,
+    }
+}
+
+/// Opens a TCP connection to `host`:`port` and returns it as a file
+/// descriptor, so read, write and close work on it as on any file.
+fn connect(host: u32, len: u32, port: u32) -> i32 {
+    let Some((p, n)) = user_range(host, len) else { return EFAULT };
+    let host = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(p, n) }).into_owned();
+    match crate::fd::connect(&host, port as u16) {
         Ok(f) => crate::fd::install(f),
         Err(e) => e,
     }
@@ -252,6 +264,7 @@ pub fn dispatch(f: &mut Frame) {
             None => EFAULT,
         },
         READDIR => readdir(a, b, c, f.esi),
+        CONNECT => connect(a, b, c),
         FORK => crate::process::fork(f),
         EXEC => match (user_range(a, b), user_range(c, f.esi)) {
             (Some((pp, pn)), Some((ap, an))) => {
