@@ -1,0 +1,45 @@
+# 6. AjFS, the file system
+
+Files: `kernel/src/fs/`, `tools/mkimage/src/ajfs.rs`
+
+## On-disk format
+
+AjFS starts at LBA 2048 and uses 1 KiB blocks.
+
+| Block | Contents |
+|---|---|
+| 0 | superblock: magic `AFJS`, version, block count, inode count |
+| 1 | inode bitmap, one bit per inode |
+| 2-3 | block bitmap, one bit per block (enough for 16 MiB) |
+| 4-67 | inode table: 1024 inodes of 64 bytes |
+| 68.. | file and directory data |
+
+An inode is 64 bytes: kind (file or directory), link count, size, modification time, **12 direct block numbers and one indirect block**. The indirect block holds 256 more block numbers, so the largest file is (12 + 256) KiB = 268 KiB. Inode 1 is the root directory.
+
+A directory's data is an array of 32-byte entries: a 4-byte inode number (0 means the slot is free) and a 28-byte name. Deleting a file zeroes its entry, and new entries reuse free slots.
+
+The same format is written by `tools/mkimage` on the host, which copies `rootfs/` (and these notes, into `/docs`) onto the disk at build time.
+
+## Operations
+
+All calls take absolute paths (`fs::path::resolve` joins and normalises `.` and `..` against the shell's working directory):
+
+- `read`, `write` (create or replace), `append`, `mkdir`, `list`, `remove` (file or empty directory), `rename` (also moves between directories), `exists`, `is_dir`, `usage`.
+- `write` frees the old blocks and writes the new data into freshly allocated ones. It is simple and correct for the small files this OS handles; a large file edited in place would want block reuse.
+- `rename` refuses to move a directory into itself.
+
+## Durability and caching
+
+**Every change goes straight to the disk** (write-through), followed by an ATA cache flush. In the browser the disk is a buffer that the page saves to IndexedDB shortly after each write, so closing the tab right after saving loses nothing. A 64-entry LRU cache of blocks serves repeated reads, which matters because walking a path reads every directory along it.
+
+There is no journal. A crash halfway through a multi-block update can leave a block marked used but unreferenced; it cannot corrupt other files, because blocks are only reused after their bitmap bit is cleared.
+
+## Concurrency
+
+The whole file system sits behind one `Mutex`. Waiters yield instead of spinning, so a task saving a file does not freeze the desktop.
+
+## Questions to expect
+
+- *Why bitmaps instead of a free list?* Fixed size, trivially checked, and a whole bitmap fits in one or two blocks.
+- *How would you support bigger files?* A double-indirect block (256 x 256 KiB = 64 MiB), or extents.
+- *What would `fsck` check?* That every block referenced by an inode is marked used, every used block is referenced exactly once, and every directory entry points at a live inode.
