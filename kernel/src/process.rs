@@ -1,6 +1,7 @@
 //! User programs: ELF files from /bin, loaded into their own address space
 //! and run in ring 3. They reach the kernel only through `int 0x80`.
 use crate::mm::paging::{AddressSpace, USER_BASE, USER_END};
+use crate::arch::idt::Frame;
 use crate::mm::PAGE;
 use crate::sync::IrqLock;
 use crate::task::{Pipe, PipeRef};
@@ -16,6 +17,36 @@ const HEAP_MAX: usize = 64 << 20;
 
 extern "C" {
     fn enter_user(entry: u32, esp: u32) -> !;
+    fn resume_user(frame: *const UserFrame) -> !;
+}
+
+/// A system call frame from ring 3: the registers the stub saved, then
+/// the user stack pointer and segment the CPU pushed.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct UserFrame {
+    regs: Frame,
+    esp: u32,
+    ss: u32,
+}
+
+/// Exit codes of programs that have ended, until someone collects them.
+static EXITS: IrqLock<Vec<(u32, i32)>> = IrqLock::new(Vec::new());
+
+pub fn record_exit(id: u32, code: i32) {
+    let mut e = EXITS.lock();
+    if e.len() >= 64 {
+        e.remove(0);
+    }
+    e.push((id, code));
+}
+
+/// The exit code of a program that has ended, or None if it was stopped
+/// (by a fault or Ctrl+C) rather than exiting.
+pub fn take_exit(id: u32) -> Option<i32> {
+    let mut e = EXITS.lock();
+    let i = e.iter().position(|&(t, _)| t == id)?;
+    Some(e.remove(i).1)
 }
 
 struct Segment {
@@ -61,20 +92,68 @@ fn parse(elf: &[u8]) -> Result<(usize, Vec<Segment>), &'static str> {
     Ok((entry, segs))
 }
 
+/// Reads and checks a program file.
+fn load(path: &str) -> Result<(Vec<u8>, usize, Vec<Segment>), String> {
+    let elf = crate::fs::read(path).map_err(|e| alloc::format!("{}", e))?;
+    let (entry, segs) = parse(&elf).map_err(String::from)?;
+    Ok((elf, entry, segs))
+}
+
 /// Starts the program at `path` with the command line `args`. If `input`
 /// is given it is all the program will read; otherwise the caller feeds
 /// the pipe. Returns the task id and the pipe.
 pub fn spawn(path: &str, args: &str, input: Option<&str>) -> Result<(u32, PipeRef), String> {
-    let elf = crate::fs::read(path).map_err(|e| alloc::format!("{}", e))?;
-    let (entry, segs) = parse(&elf).map_err(String::from)?;
+    let (elf, entry, segs) = load(path)?;
     let pipe: PipeRef = Arc::new(IrqLock::new(Pipe::new(args, input)));
     let name = crate::fs::path::split(path).1;
     let id = crate::task::spawn_with_pipe(name, Some(pipe.clone()), move || start(elf, entry, segs));
     Ok((id, pipe))
 }
 
+/// Creates a child process that is a copy of the caller. The child shares
+/// every page with its parent until one of them writes to it, and starts
+/// by returning 0 from the same system call; the parent gets the child's
+/// id. The two share the pipe, so their output goes to the same place.
+pub fn fork(f: &Frame) -> i32 {
+    // The CPU pushed the user ESP and SS just past the saved registers.
+    let mut child = unsafe { *(f as *const Frame as *const UserFrame) };
+    child.regs.eax = 0;
+    let Some(space) = crate::task::with_space(|a| a.fork()).flatten() else { return -12 };
+    let name = crate::task::current_name();
+    crate::task::spawn_with_pipe(&name, crate::task::current_pipe(), move || {
+        crate::task::set_space(space);
+        let frame = child; // on this task's own stack
+        unsafe { resume_user(&frame) }
+    }) as i32
+}
+
+/// Replaces the calling program with the one at `path`. Only returns if
+/// the file cannot be loaded; after that the old program is gone.
+pub fn exec(path: String, args: String) -> i32 {
+    let (elf, entry, segs) = match load(&path) {
+        Ok(l) => l,
+        Err(_) => return -2,
+    };
+    crate::task::set_name(crate::fs::path::split(&path).1);
+    if let Some(p) = crate::task::current_pipe() {
+        p.lock().args = args;
+    }
+    drop(path); // start does not return, so nothing after it is freed
+    start(elf, entry, segs);
+    crate::task::exit()
+}
+
+/// Waits for task `id` to end and returns its exit code, or -1 if it was
+/// stopped instead.
+pub fn wait(id: u32) -> i32 {
+    while crate::task::exists(id) {
+        crate::task::sleep_ms(10);
+    }
+    take_exit(id).unwrap_or(-1)
+}
+
 /// Runs in the new task: builds the address space, copies the program in
-/// and drops to ring 3.
+/// and drops to ring 3. Returns only if memory runs out.
 fn start(elf: Vec<u8>, entry: usize, segs: Vec<Segment>) {
     crate::task::set_space(AddressSpace::new());
     let map = |v: usize| crate::task::with_space(|a| a.map_user(v)).flatten().is_some();

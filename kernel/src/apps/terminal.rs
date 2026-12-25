@@ -91,10 +91,7 @@ pub fn run() {
         if let Some((id, pipe, shown, to)) = running.as_mut() {
             // Check for exit before reading, so the last output is not lost.
             let alive = crate::task::exists(*id);
-            let (new, exit) = {
-                let p = pipe.lock();
-                (String::from(&p.text[*shown..]), p.exit)
-            };
+            let new = String::from(&pipe.lock().text[*shown..]);
             if to.is_none() {
                 *shown += new.len();
                 t.print(&new);
@@ -110,7 +107,7 @@ pub fn run() {
                 if !t.lines.last().map(|l| l.is_empty()).unwrap_or(true) {
                     t.print("\n");
                 }
-                match exit {
+                match crate::process::take_exit(*id) {
                     Some(0) => {}
                     Some(code) => t.print(&alloc::format!("[exit status {}]\n", code)),
                     None => t.print("[stopped]\n"),
@@ -124,7 +121,9 @@ pub fn run() {
                 if let Some(Event::Key(k)) = win.wait(50) {
                     match k.key {
                         Key::Char(b'c') if k.ctrl => {
-                            crate::task::kill(*id);
+                            // Stop the program in the foreground: a child
+                            // the program started, if there is one.
+                            crate::task::kill(crate::task::newest_on_pipe(pipe).unwrap_or(*id));
                             t.input.clear();
                             t.print("^C\n");
                         }
