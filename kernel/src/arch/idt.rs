@@ -88,5 +88,5 @@ fn exception(f: &mut Frame) {
     let cr2: u32;
     unsafe { core::arch::asm!("mov {}, cr2", out(reg) cr2) };
     kprintln!("exception {} ({}) at eip {:#010x}, error {:#x}, cr2 {:#010x}", f.vector, name, f.eip, f.err, cr2);
-    crate::task::fault(name, f.eip, cr2);
+    crate::task::fault(name, f.eip, cr2, f.cs & 3 == 3);
 }
