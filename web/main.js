@@ -26,7 +26,9 @@ async function idb(mode, fn) {
 }
 
 async function loadImage() {
-  const res = await fetch("ajanta.img.gz");
+  // "no-cache" still uses the browser's copy, but only after asking the
+  // server whether it changed, so a new release boots straight away.
+  const res = await fetch("ajanta.img.gz", { cache: "no-cache" });
   const stream = res.body.pipeThrough(new DecompressionStream("gzip"));
   const image = new Uint8Array(await new Response(stream).arrayBuffer());
   // Bootloader and kernel always come from the fresh image; the file
