@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check the image decoders against reference pixels
+        run: cargo run --release --manifest-path tools/imgcheck/Cargo.toml -- test/images
       - name: Build disk image
         run: ./build.sh
       - name: Boot in v86 and wait for the desktop
