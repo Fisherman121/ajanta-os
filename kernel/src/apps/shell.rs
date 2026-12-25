@@ -68,7 +68,7 @@ Network:  ifconfig  ping <host>  host <name>  wget [-O file] <url>
 Desktop:  open <app>  edit <file>  read <url>  clear  history  reboot  exit
 Pipes:    ls | grep txt | wc        Redirect:  echo hi > note.txt   >> appends
 Programs: ls /bin, then run one by name: hello  primes  motd  fault  life
-          calc  memtest  uniq (cat file | sort | uniq -c)  forktest  threads
+          calc  memtest  uniq (cat file | sort | uniq -c)  forktest  threads  sigtest
           sh: a user-mode shell with | < > >>, e.g. cat /docs/README.md | wc
           They run in ring 3 with their own memory. Ctrl+C stops one.
 ";
