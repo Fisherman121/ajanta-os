@@ -1,0 +1,13 @@
+10 REM Fibonacci numbers, with a subroutine
+20 LET A = 0
+30 LET B = 1
+40 FOR I = 1 TO 20
+50 GOSUB 100
+60 NEXT I
+70 PRINT
+80 END
+100 PRINT A; " ";
+110 LET C = A + B
+120 LET A = B
+130 LET B = C
+140 RETURN
