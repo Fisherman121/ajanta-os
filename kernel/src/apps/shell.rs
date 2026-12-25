@@ -61,14 +61,18 @@ const BUILTINS: &[&str] = &[
 
 const HELP: &str = "\
 Files:    ls [-l] [dir]  cd [dir]  pwd  cat <file>  touch <file>  mkdir <dir>
-          rm <path>  mv <from> <to>  cp <from> <to>  hexdump <file>  df  copy <file>
+          rm <path>  mv <from> <to>  cp <from> <to>  hexdump <file>
+          df  copy <file>
 Text:     echo <text>  head [-n N]  wc  grep <word>  sort
-System:   ps  kill [-INT] <id>  renice <0-3> <id>  mem  uptime  date  uname  lspci  dmesg  spin  crash
+System:   ps  kill [-INT] <id>  renice <0-3> <id>  mem  uptime  date  uname
+          lspci  dmesg  spin  crash
 Network:  ifconfig  ping <host>  host <name>  wget [-O file] <url>
 Desktop:  open <app>  edit <file>  read <url>  clear  history  reboot  exit
 Pipes:    ls | grep txt | wc        Redirect:  echo hi > note.txt   >> appends
-Programs: ls /bin, then run one by name: hello  primes  motd  fault  life  snake  maze  top  http
-          calc  memtest  uniq (cat file | sort | uniq -c)  forktest  threads  sigtest  shmtest
+Programs: ls /bin, then run one by name: hello  primes  motd  fault
+          calc  memtest  top  http <url>  uniq (sort | uniq -c)
+          games: life  snake  maze
+          tests: forktest  threads  sigtest  shmtest
           sh: a user-mode shell with | < > >>, e.g. cat /docs/README.md | wc
           basic: runs BASIC programs, e.g. cd basic, then basic primes.bas
           They run in ring 3 with their own memory. Ctrl+C stops one.
