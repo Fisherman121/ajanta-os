@@ -39,7 +39,7 @@ One fixed nine-colour palette (in `gui/mod.rs`): paper, a darker paper for the d
 |---|---|
 | Terminal | Shell with ~30 commands, pipes, redirection, history and Tab completion; runs ring 3 programs from `/bin` (`apps/shell.rs`, `apps/sysinfo.rs`) |
 | Files | Directory listing, create, delete, open in the editor |
-| Editor | Cursor movement, line numbers, Ctrl+S save to AjFS, unsaved-changes guard, Ctrl+F find (search as you type, matches marked), colours for BASIC, Rust and Markdown (one line at a time, in `apps/highlight.rs`), Run for `.bas` files |
+| Editor | Cursor movement, line numbers, Ctrl+S save to AjFS, unsaved-changes guard, Ctrl+F find (search as you type, matches marked), Ctrl+Z undo (a run of typed letters is one step, 64 steps kept), colours for BASIC, Rust and Markdown (one line at a time, in `apps/highlight.rs`), Run for `.bas` files |
 | Reader | A small web browser: HTTP over Ajanta's TCP, an HTML-to-text pass (blocks, headings, links, entities, UTF-8 mapped to the VGA font), word wrap, clickable links, history |
 | Paint | Mouse or touch strokes (Bresenham lines), eight colours, saves 421 KB PPM images |
 | Monitor | CPU graph from idle ticks, memory, heap and disk use, per-task CPU, end task |
