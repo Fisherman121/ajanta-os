@@ -44,6 +44,7 @@ let log = "";
 let done = false;
 let ready = false;
 let loggedIn = false;
+emu.add_listener("vmware-clipboard-guest", (b) => console.log(`\n[test] guest clipboard: ${new TextDecoder().decode(b).slice(0, 40)}`));
 emu.add_listener("serial0-output-byte", (b) => {
     const c = String.fromCharCode(b);
     if (c !== "\r") process.stdout.write(c);
@@ -107,6 +108,8 @@ async function runActions() {
             continue;
         } else if (op === "up") {
             emu.bus.send("mouse-click", [false, false, false]);
+        } else if (op === "paste") {
+            emu.bus.send("vmware-clipboard-host", new TextEncoder().encode(arg.replace(/\\n/g, "\n")));
         } else if (op === "type") {
             emu.keyboard_send_text(arg.replace(/\\n/g, "\n"));
         } else if (op === "key") {
