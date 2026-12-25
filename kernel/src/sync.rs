@@ -91,6 +91,7 @@ impl<T> Mutex<T> {
         while self.locked.compare_exchange(false, true, Acquire, Acquire).is_err() {
             crate::task::yield_now();
         }
+        crate::task::lock_held(1);
         MutexGuard { m: self }
     }
 }
@@ -113,5 +114,6 @@ impl<T> DerefMut for MutexGuard<'_, T> {
 impl<T> Drop for MutexGuard<'_, T> {
     fn drop(&mut self) {
         self.m.locked.store(false, core::sync::atomic::Ordering::Release);
+        crate::task::lock_held(-1);
     }
 }
