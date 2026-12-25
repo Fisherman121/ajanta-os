@@ -3,7 +3,7 @@ use super::{outb, pic};
 
 /// Register state pushed by isr.asm. Field order is the push order reversed.
 #[repr(C)]
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Frame {
     pub gs: u32, pub fs: u32, pub es: u32, pub ds: u32,
     pub edi: u32, pub esi: u32, pub ebp: u32, pub _esp: u32,
@@ -90,6 +90,10 @@ fn exception(f: &mut Frame) {
     // A page fault on a missing page may just be the heap or stack being
     // touched for the first time; error bit 0 is clear for "not present".
     if f.vector == 14 && f.err & 1 == 0 && crate::process::lazy_fault(cr2 as usize) {
+        return;
+    }
+    // A write (bit 1) to a present page may be a copy-on-write page.
+    if f.vector == 14 && f.err & 3 == 3 && crate::task::with_space(|a| a.cow_fault(cr2 as usize)) == Some(true) {
         return;
     }
     kprintln!("exception {} ({}) at eip {:#010x}, error {:#x}, cr2 {:#010x}", f.vector, name, f.eip, f.err, cr2);
