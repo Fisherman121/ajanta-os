@@ -11,6 +11,12 @@ use crate::sync::IrqLock;
 const PRESENT: u32 = 1;
 const WRITE: u32 = 2;
 const HUGE: u32 = 1 << 7;
+const USER: u32 = 1 << 2;
+
+/// User programs live between 1 GiB and 2 GiB.
+pub const USER_BASE: usize = 0x4000_0000;
+pub const USER_END: usize = 0x8000_0000;
+const USER_PDE: core::ops::Range<usize> = (USER_BASE >> 22)..(USER_END >> 22);
 
 #[repr(align(4096))]
 struct Table([u32; 1024]);
@@ -63,6 +69,11 @@ pub fn map(virt: usize, phys: usize) {
             let t = frame::alloc().expect("out of memory for page table");
             core::ptr::write_bytes(t as *mut u8, 0, PAGE);
             DIR.0[pdi] = t as u32 | PRESENT | WRITE;
+            // If a process's directory is loaded, it needs the new table too.
+            let active = active_dir();
+            if active != core::ptr::addr_of!(DIR) as usize {
+                *(active as *mut u32).add(pdi) = DIR.0[pdi];
+            }
         }
         assert!(DIR.0[pdi] & HUGE == 0, "map: {:#x} is inside a 4 MiB page", virt);
         let table = (DIR.0[pdi] & !0xFFF) as *mut u32;
@@ -98,4 +109,110 @@ pub fn map_fresh(virt: usize, len: usize) {
 
 unsafe fn flush_all() {
     core::arch::asm!("mov eax, cr3", "mov cr3, eax", out("eax") _);
+}
+
+fn active_dir() -> usize {
+    let cr3: usize;
+    unsafe { core::arch::asm!("mov {}, cr3", out(reg) cr3) };
+    cr3
+}
+
+/// A user process's page directory. Kernel entries are copied from the
+/// master directory (without the user bit, so ring 3 cannot touch them);
+/// the 1-2 GiB range belongs to the process.
+pub struct AddressSpace {
+    dir: usize, // physical address of the page directory
+}
+
+impl AddressSpace {
+    pub fn new() -> AddressSpace {
+        let dir = frame::alloc().expect("out of memory for page directory");
+        unsafe { core::ptr::write_bytes(dir as *mut u8, 0, PAGE) };
+        let a = AddressSpace { dir };
+        a.sync_kernel();
+        a
+    }
+
+    fn entries(&self) -> &mut [u32; 1024] {
+        unsafe { &mut *(self.dir as *mut [u32; 1024]) }
+    }
+
+    /// Copies the kernel's part of the master directory, which may have
+    /// gained page tables (heap growth, new task stacks) since last time.
+    fn sync_kernel(&self) {
+        let e = self.entries();
+        unsafe {
+            for i in (0..1024).filter(|i| !USER_PDE.contains(i)) {
+                e[i] = DIR.0[i];
+            }
+        }
+    }
+
+    pub fn activate(&self) {
+        self.sync_kernel();
+        unsafe { core::arch::asm!("mov cr3, {}", in(reg) self.dir) };
+    }
+
+    /// Maps a fresh zeroed page at `virt` (user region only) and returns it.
+    pub fn map_user(&self, virt: usize) -> Option<usize> {
+        if !(USER_BASE..USER_END).contains(&virt) {
+            return None;
+        }
+        let e = self.entries();
+        let pdi = virt >> 22;
+        if e[pdi] & PRESENT == 0 {
+            let t = frame::alloc()?;
+            unsafe { core::ptr::write_bytes(t as *mut u8, 0, PAGE) };
+            e[pdi] = t as u32 | PRESENT | WRITE | USER;
+        }
+        let table = (e[pdi] & !0xFFF) as *mut u32;
+        let pte = unsafe { &mut *table.add((virt >> 12) & 0x3FF) };
+        if *pte & PRESENT == 0 {
+            let f = frame::alloc()?;
+            unsafe { core::ptr::write_bytes(f as *mut u8, 0, PAGE) };
+            *pte = f as u32 | PRESENT | WRITE | USER;
+            unsafe { core::arch::asm!("invlpg [{}]", in(reg) virt) };
+        }
+        Some((*pte & !0xFFF) as usize)
+    }
+
+    /// Number of 4 KiB pages mapped for the process.
+    pub fn pages(&self) -> usize {
+        let e = self.entries();
+        USER_PDE.filter(|&i| e[i] & PRESENT != 0)
+            .map(|i| unsafe { core::slice::from_raw_parts((e[i] & !0xFFF) as *const u32, 1024) }
+                .iter().filter(|p| *p & PRESENT != 0).count())
+            .sum()
+    }
+}
+
+/// Switches back to the kernel's own directory.
+pub fn activate_kernel() {
+    let master = core::ptr::addr_of!(DIR) as usize;
+    if active_dir() != master {
+        unsafe { core::arch::asm!("mov cr3, {}", in(reg) master) };
+    }
+}
+
+impl Drop for AddressSpace {
+    fn drop(&mut self) {
+        // Never free the directory we are running on.
+        if active_dir() == self.dir {
+            activate_kernel();
+        }
+        let e = self.entries();
+        for i in USER_PDE {
+            if e[i] & PRESENT != 0 {
+                let table = (e[i] & !0xFFF) as *const u32;
+                for j in 0..1024 {
+                    let pte = unsafe { *table.add(j) };
+                    if pte & PRESENT != 0 {
+                        frame::free((pte & !0xFFF) as usize);
+                    }
+                }
+                frame::free(table as usize);
+            }
+        }
+        frame::free(self.dir);
+    }
 }
