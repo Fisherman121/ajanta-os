@@ -163,3 +163,20 @@ User programs are built with frame pointers, so every frame starts with the call
 - *Why do backtraces need frame pointers?* Without them the stack holds return addresses but nothing that says where each frame starts; a debugger then needs unwind tables (DWARF CFI), which the kernel would have to parse.
 - *Why the same address in every process?* So pointers inside the region stay valid everywhere. The cost is a fixed number of slots; mapping at any free address would need offsets instead of pointers.
 - *How does the child know it is the child?* Its saved EAX was set to 0 before it was resumed; the parent's EAX gets the child's id.
+
+## A 3D maze from ring 3
+
+`maze` is the biggest user program that draws. It keeps a 400 by 300
+pixel buffer in its own memory, casts one ray per column through a grid
+of cells (the DDA walk Wolfenstein 3D used), and hands the frame to the
+kernel with `win_draw`, which copies it into the window's canvas. The
+maze is carved by a depth-first search from a seed taken from the clock.
+
+There is no maths library in `no_std`, so there is no `sin` or `cos`.
+The player only ever turns by a fixed 7.5 degrees, which needs just the
+two constants cos 7.5 and sin 7.5 to rotate the direction and the camera
+plane. Distances are measured to the camera plane rather than the eye,
+which is what keeps straight walls from bowing out at the edges.
+
+Walls are drawn in four flat shades by distance instead of a smooth fade,
+to fit the rest of the desktop.
