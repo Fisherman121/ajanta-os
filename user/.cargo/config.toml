@@ -7,6 +7,8 @@ linker = "rust-lld"
 rustflags = [
   "-C", "linker-flavor=ld.lld",
   "-C", "relocation-model=static",
+  # Frame pointers let the kernel print a backtrace when a program crashes.
+  "-C", "force-frame-pointers=yes",
   "-C", "link-arg=-Tuser.ld",
   "-C", "link-arg=--gc-sections",
 ]
