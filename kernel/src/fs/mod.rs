@@ -140,17 +140,53 @@ impl Fs {
         Ok(b)
     }
 
+    fn table(&mut self, b: u32) -> Result<Vec<u32>> {
+        let blk = self.read_block(b)?;
+        Ok(blk.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
+    }
+
     /// Block numbers holding the file's data, in order.
     fn data_blocks(&mut self, ino: &Inode) -> Result<Vec<u32>> {
         let n = (ino.size as usize).div_ceil(BLOCK);
         let mut out: Vec<u32> = ino.direct.iter().copied().take(n.min(DIRECT)).collect();
         if n > DIRECT {
-            let ind = self.read_block(ino.indirect)?;
-            for i in 0..n - DIRECT {
-                out.push(u32::from_le_bytes(ind[i * 4..i * 4 + 4].try_into().unwrap()));
+            out.extend(self.table(ino.indirect)?.into_iter().take(n - DIRECT));
+        }
+        if n > DIRECT + PER_INDIRECT {
+            let mut left = n - DIRECT - PER_INDIRECT;
+            for t in self.table(ino.double)? {
+                if left == 0 { break }
+                let take = left.min(PER_INDIRECT);
+                out.extend(self.table(t)?.into_iter().take(take));
+                left -= take;
             }
         }
         Ok(out)
+    }
+
+    /// The indirect blocks themselves (not data), so they can be freed.
+    fn meta_blocks(&mut self, ino: &Inode) -> Result<Vec<u32>> {
+        let n = (ino.size as usize).div_ceil(BLOCK);
+        let mut out = Vec::new();
+        if n > DIRECT {
+            out.push(ino.indirect);
+        }
+        if n > DIRECT + PER_INDIRECT {
+            out.push(ino.double);
+            let tables = (n - DIRECT - PER_INDIRECT).div_ceil(PER_INDIRECT);
+            out.extend(self.table(ino.double)?.into_iter().take(tables));
+        }
+        Ok(out)
+    }
+
+    fn write_table(&mut self, entries: &[u32]) -> Result<u32> {
+        let mut buf = [0u8; BLOCK];
+        for (i, e) in entries.iter().enumerate() {
+            buf[i * 4..i * 4 + 4].copy_from_slice(&e.to_le_bytes());
+        }
+        let b = self.alloc_block()?;
+        self.write_block(b, &buf)?;
+        Ok(b)
     }
 
     fn read_inode_data(&mut self, ino: &Inode) -> Result<Vec<u8>> {
@@ -170,22 +206,28 @@ impl Fs {
         let mut ino = self.inode(n)?;
         self.free_data(&mut ino)?;
         let nblocks = data.len().div_ceil(BLOCK);
-        let mut indirect = [0u8; BLOCK];
+        let mut blocks = Vec::with_capacity(nblocks);
         for i in 0..nblocks {
             let b = self.alloc_block()?;
             let mut buf = [0u8; BLOCK];
             let chunk = &data[i * BLOCK..data.len().min((i + 1) * BLOCK)];
             buf[..chunk.len()].copy_from_slice(chunk);
             self.write_block(b, &buf)?;
-            if i < DIRECT {
-                ino.direct[i] = b;
-            } else {
-                indirect[(i - DIRECT) * 4..(i - DIRECT) * 4 + 4].copy_from_slice(&b.to_le_bytes());
-            }
+            blocks.push(b);
+        }
+        for (i, b) in blocks.iter().take(DIRECT).enumerate() {
+            ino.direct[i] = *b;
         }
         if nblocks > DIRECT {
-            ino.indirect = self.alloc_block()?;
-            self.write_block(ino.indirect, &indirect)?;
+            let end = nblocks.min(DIRECT + PER_INDIRECT);
+            ino.indirect = self.write_table(&blocks[DIRECT..end])?;
+        }
+        if nblocks > DIRECT + PER_INDIRECT {
+            let mut tables = Vec::new();
+            for chunk in blocks[DIRECT + PER_INDIRECT..].chunks(PER_INDIRECT) {
+                tables.push(self.write_table(chunk)?);
+            }
+            ino.double = self.write_table(&tables)?;
         }
         ino.size = data.len() as u32;
         ino.mtime = crate::drivers::rtc::now().to_unix();
@@ -193,15 +235,15 @@ impl Fs {
     }
 
     fn free_data(&mut self, ino: &mut Inode) -> Result<()> {
-        for b in self.data_blocks(ino)? {
+        let mut all = self.data_blocks(ino)?;
+        all.extend(self.meta_blocks(ino)?);
+        for b in all {
             self.clear_bit(BLOCK_BITMAP, b)?;
-        }
-        if ino.size as usize > DIRECT * BLOCK {
-            self.clear_bit(BLOCK_BITMAP, ino.indirect)?;
         }
         ino.size = 0;
         ino.direct = [0; DIRECT];
         ino.indirect = 0;
+        ino.double = 0;
         Ok(())
     }
 }
@@ -214,7 +256,7 @@ pub fn mount() -> Result<()> {
     let mut sb = [0u8; BLOCK];
     ata::read(FS_LBA, &mut sb).map_err(|_| Error::Io)?;
     let u = |o: usize| u32::from_le_bytes(sb[o..o + 4].try_into().unwrap());
-    if u(0) != MAGIC {
+    if u(0) != MAGIC || u(4) != VERSION {
         return Err(Error::NotFound);
     }
     *FS.lock() = Some(Fs { blocks: u(8), cache: vec![], clock: 0 });

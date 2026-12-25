@@ -9,7 +9,8 @@ const INODE_BITMAP: usize = 1;
 const BLOCK_BITMAP: usize = 2;
 const INODE_TABLE: usize = 4;
 const DATA_START: usize = INODE_TABLE + INODES * 64 / BLOCK;
-const DIRECT: usize = 12;
+const DIRECT: usize = 11;
+const PER: usize = BLOCK / 4;
 const KIND_FILE: u16 = 1;
 const KIND_DIR: u16 = 2;
 
@@ -47,7 +48,7 @@ impl Builder<'_> {
 
     fn write_inode(&mut self, n: usize, kind: u16, data: &[u8]) {
         let nblocks = data.len().div_ceil(BLOCK);
-        assert!(nblocks <= DIRECT + BLOCK / 4, "file too large");
+        assert!(nblocks <= DIRECT + PER + PER * PER, "file too large");
         let mut blocks = Vec::new();
         for i in 0..nblocks {
             let b = self.alloc_block();
@@ -64,14 +65,26 @@ impl Builder<'_> {
             put32(&mut ino, 12 + i * 4, *b);
         }
         if nblocks > DIRECT {
-            let ind = self.alloc_block();
-            for (i, b) in blocks[DIRECT..].iter().enumerate() {
-                put32(self.img, ind * BLOCK + i * 4, *b);
-            }
-            put32(&mut ino, 60, ind as u32);
+            let end = nblocks.min(DIRECT + PER);
+            let ind = self.table(&blocks[DIRECT..end]);
+            put32(&mut ino, 56, ind);
+        }
+        if nblocks > DIRECT + PER {
+            let tables: Vec<u32> = blocks[DIRECT + PER..].chunks(PER).map(|c| self.table(c)).collect();
+            let dbl = self.table(&tables);
+            put32(&mut ino, 60, dbl);
         }
         let off = INODE_TABLE * BLOCK + n * 64;
         self.img[off..off + 64].copy_from_slice(&ino);
+    }
+
+    /// Writes a block of block numbers and returns its number.
+    fn table(&mut self, entries: &[u32]) -> u32 {
+        let b = self.alloc_block();
+        for (i, e) in entries.iter().enumerate() {
+            put32(self.img, b * BLOCK + i * 4, *e);
+        }
+        b as u32
     }
 
     fn add_dir(&mut self, n: usize, dir: &Path) -> usize {
@@ -115,7 +128,7 @@ pub fn build(region: &mut [u8], root: &Path) -> usize {
     let files = b.add_dir(root_ino, root);
     let sb = &mut b.img[0..32];
     put32(sb, 0, MAGIC);
-    put32(sb, 4, 1);
+    put32(sb, 4, 2); // version
     put32(sb, 8, blocks as u32);
     put32(sb, 12, INODES as u32);
     files

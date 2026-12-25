@@ -8,12 +8,15 @@
 //!   blocks 4-67    inode table, 1024 inodes of 64 bytes
 //!   blocks 68..    file and directory data
 //!
-//! Inode 1 is the root directory. A directory's data is an array of 32 byte
+//! An inode has 11 direct block numbers, one indirect block (256 more) and
+//! one double indirect block (256 indirect blocks). Inode 1 is the root
+//! directory. A directory's data is an array of 32 byte
 //! entries: a little endian inode number (0 = unused) and a 28 byte name.
 
 pub const FS_LBA: u32 = 2048;
 pub const BLOCK: usize = 1024;
 pub const MAGIC: u32 = 0x534A_4641; // "AFJS" little endian
+pub const VERSION: u32 = 2;
 pub const INODES: u32 = 1024;
 pub const INODE_BITMAP: u32 = 1;
 pub const BLOCK_BITMAP: u32 = 2;
@@ -22,9 +25,11 @@ pub const INODE_TABLE: u32 = 4;
 pub const INODE_SIZE: usize = 64;
 pub const DATA_START: u32 = INODE_TABLE + INODES * INODE_SIZE as u32 / BLOCK as u32;
 pub const ROOT: u32 = 1;
-pub const DIRECT: usize = 12;
+pub const DIRECT: usize = 11;
 pub const PER_INDIRECT: usize = BLOCK / 4;
-pub const MAX_FILE: usize = (DIRECT + PER_INDIRECT) * BLOCK;
+/// 11 KiB direct + 256 KiB indirect + 64 MiB double indirect, capped at 8 MiB
+/// because a whole file is read into memory at once.
+pub const MAX_FILE: usize = 8 << 20;
 pub const DIRENT: usize = 32;
 pub const NAME_MAX: usize = 27;
 
@@ -40,6 +45,7 @@ pub struct Inode {
     pub mtime: u32,
     pub direct: [u32; DIRECT],
     pub indirect: u32,
+    pub double: u32,
 }
 
 impl Inode {
@@ -55,7 +61,8 @@ impl Inode {
             size: u(4),
             mtime: u(8),
             direct,
-            indirect: u(60),
+            indirect: u(56),
+            double: u(60),
         }
     }
 
@@ -67,6 +74,7 @@ impl Inode {
         for (i, d) in self.direct.iter().enumerate() {
             b[12 + i * 4..16 + i * 4].copy_from_slice(&d.to_le_bytes());
         }
-        b[60..64].copy_from_slice(&self.indirect.to_le_bytes());
+        b[56..60].copy_from_slice(&self.indirect.to_le_bytes());
+        b[60..64].copy_from_slice(&self.double.to_le_bytes());
     }
 }
