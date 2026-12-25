@@ -59,6 +59,7 @@ The scheduler loads the next task's directory into `CR3` on every switch (or the
 | 28 | `sigreturn(saved)` | resumes the state a signal interrupted |
 | 29 | `shm_open(name, size)` | maps a named shared memory region and returns its address |
 | 30 | `readdir(path, buf)` | lists a directory, one name per line, `/` after directories |
+| 31 | `connect(host, port)` | opens a TCP connection and returns it as a file descriptor |
 
 `life` uses the last three: a Game of Life that computes and draws every pixel in ring 3 and hands the frame to the kernel, which copies it into the window's canvas. The compositor treats it like any other window, and closes it if the program is stopped with Ctrl+C.
 
@@ -163,6 +164,27 @@ User programs are built with frame pointers, so every frame starts with the call
 - *Why do backtraces need frame pointers?* Without them the stack holds return addresses but nothing that says where each frame starts; a debugger then needs unwind tables (DWARF CFI), which the kernel would have to parse.
 - *Why the same address in every process?* So pointers inside the region stay valid everywhere. The cost is a fixed number of slots; mapping at any free address would need offsets instead of pointers.
 - *How does the child know it is the child?* Its saved EAX was set to 0 before it was resumed; the parent's EAX gets the child's id.
+
+## Sockets
+
+`connect(host, port)` resolves the name with the kernel's DNS client,
+opens a TCP connection and hands it back as a file descriptor. There is no
+separate socket API: `read` returns what has arrived (0 once the server
+has closed), `write` sends and waits for the acknowledgement, and `close`
+sends FIN. Because a socket is just another `File`, a program's output
+can go through pipes and redirects, and `fork` shares the connection the
+way it shares any open file. The descriptor's `Drop` closes the
+connection, so a program that crashes doesn't leave it open.
+
+The user program `http` is built on it: `http -i example.com` prints the
+headers and body, and `http example.com | wc` counts the page. In the
+browser, v86's network adapter turns the connection into a `fetch`, so
+the same CORS rules as Reader apply, and a site that refuses gives an
+HTTP 502 from the adapter.
+
+Question: why is a socket a file and not its own kind of handle? The
+shell, pipes, `fork` and `exec` all work on descriptors already. Making
+the connection one means none of them had to change.
 
 ## A 3D maze from ring 3
 

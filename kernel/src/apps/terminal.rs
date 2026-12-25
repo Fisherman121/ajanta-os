@@ -26,6 +26,9 @@ impl Term {
                 self.lines.push(String::new());
             }
             for ch in part.chars() {
+                if ch == '\r' {
+                    continue; // CRLF text from the network, or DOS files
+                }
                 if self.lines.last().map(|l| l.len() >= COLS).unwrap_or(true) {
                     self.lines.push(String::new());
                 }
