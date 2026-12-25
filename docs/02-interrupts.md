@@ -4,7 +4,7 @@ Files: `kernel/src/arch/isr.asm`, `arch/idt.rs`, `arch/gdt.rs`, `arch/pic.rs`, `
 
 ## GDT and TSS
 
-The kernel replaces the bootloader's GDT with six entries: null, kernel code/data, user code/data (DPL 3) and a TSS. The user segments and the TSS are groundwork for ring 3 code: the TSS's `esp0` tells the CPU which stack to use when an interrupt arrives in user mode. The desktop apps themselves run as kernel tasks in ring 0.
+The kernel replaces the bootloader's GDT with six entries: null, kernel code/data, user code/data (DPL 3) and a TSS. The user segments are what programs in `/bin` run with (see 9). The TSS's `esp0` tells the CPU which kernel stack to switch to when an interrupt or system call arrives while ring 3 code is running; the scheduler updates it on every task switch.
 
 ## Interrupt entry
 
