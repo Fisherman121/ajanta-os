@@ -8,6 +8,7 @@ extern crate alloc;
 mod log;
 mod arch;
 mod bootinfo;
+mod drivers;
 mod libc;
 mod mm;
 mod serial;
@@ -40,6 +41,19 @@ pub extern "C" fn kmain(info: &'static BootInfo) -> ! {
     task::init();
     arch::sti();
     scheduler_selftest();
+    let pci = drivers::pci::scan();
+    for d in &pci {
+        kprintln!("  pci {:02x}:{:02x}.{} {:04x}:{:04x} {}", d.bus, d.slot, d.func, d.vendor, d.device,
+                  drivers::pci::class_name(d.class, d.subclass));
+    }
+    drivers::display::init(&pci);
+    match drivers::ata::init() {
+        Some(n) => kprintln!("[ ok ] disk: ATA primary master, {} MiB", n / 2048),
+        None => kprintln!("[fail] disk: no ATA drive"),
+    }
+    let t = drivers::rtc::now();
+    kprintln!("[ ok ] clock: {}-{:02}-{:02} {:02}:{:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second);
+    drivers::mouse::init();
     kprintln!("AJANTA READY");
     loop {
         while let Some(k) = keyboard::poll() {
