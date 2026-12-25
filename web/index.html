@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ajanta</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Ajanta</h1>
+  <p>A 32-bit operating system written from scratch in Rust and x86 assembly.
+     It is booting below, inside an x86 emulator running in this page.</p>
+</header>
+
+<main>
+  <div id="screen">
+    <div class="text"></div>
+    <canvas></canvas>
+  </div>
+  <textarea class="phone_keyboard" aria-label="Keyboard input" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+  <nav>
+    <button id="keyboard">Keyboard</button>
+    <button id="restart">Restart</button>
+    <button id="reset">Erase saved files</button>
+    <span id="status">Loading the disk image</span>
+  </nav>
+</main>
+
+<section>
+  <h2>Things to try</h2>
+  <ul>
+    <li>Open <b>Terminal</b> and type <code>help</code>, then <code>ls / | sort</code> or <code>lspci</code>.</li>
+    <li>Type <code>spin</code> in the terminal, then open <b>Monitor</b> to watch the scheduler share the CPU.</li>
+    <li>Write something in <b>Editor</b> and save it. Files you save stay on this device after a reload.</li>
+    <li>On a phone, tap <b>Keyboard</b> to type, and use Flag mode in <b>Mines</b>.</li>
+  </ul>
+  <h2>What runs here</h2>
+  <p>Everything inside the screen is Ajanta: a two-stage bootloader, a kernel with paging, a heap,
+     preemptive multitasking, drivers for the disk, display, keyboard, mouse and clock, its own file
+     system, a window system and six apps. None of it uses an existing OS or third-party crates.
+     The page only provides the emulated PC, using <a href="https://github.com/copy/v86">v86</a>.</p>
+</section>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
