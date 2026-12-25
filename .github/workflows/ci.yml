@@ -26,6 +26,10 @@ jobs:
           node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
           --do "click:55,40;;type:echo saved-by-ci > ci.txt\n;;type:cat ci.txt | wc\n;;wait:1000"
           --disk-has saved-by-ci
+      - name: Run user programs, including one that must fault
+        run: >
+          node test/boot.mjs build/ajanta.img --timeout 180 --until "user task"
+          --do "click:55,40;;type:hello\n;;wait:800;;type:fault\n"
       - uses: actions/upload-artifact@v4
         with:
           name: ajanta.img
