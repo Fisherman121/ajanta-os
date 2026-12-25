@@ -102,3 +102,33 @@ pub fn poll(st: &mut MouseState, w: i32, h: i32) -> bool {
         changed = true;
     }
 }
+
+/// Host clipboard text, through the same backdoor (commands 6 and 7). The
+/// web page hands the emulator whatever is pasted into it. Returns the text
+/// once, when it is new.
+pub fn host_clipboard() -> Option<alloc::vec::Vec<u8>> {
+    let len = backdoor(6, 0)[0];
+    if len == u32::MAX || len == 0 || len > 65536 {
+        return None;
+    }
+    let mut out = alloc::vec::Vec::with_capacity(len as usize);
+    while out.len() < len as usize {
+        let word = backdoor(7, 0)[0];
+        for b in word.to_le_bytes() {
+            if out.len() < len as usize {
+                out.push(b);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Sends text to the host clipboard (commands 8 and 9).
+pub fn set_host_clipboard(text: &[u8]) {
+    backdoor(8, text.len() as u32);
+    for chunk in text.chunks(4) {
+        let mut w = [0u8; 4];
+        w[..chunk.len()].copy_from_slice(chunk);
+        backdoor(9, u32::from_le_bytes(w));
+    }
+}

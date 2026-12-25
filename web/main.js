@@ -90,6 +90,20 @@ emulator.add_listener("serial0-output-byte", (b) => {
 });
 emulator.add_listener("ide-write-end", () => scheduleSave(image));
 
+// Clipboard both ways, through the VMware backdoor the kernel speaks.
+document.addEventListener("paste", (e) => {
+  const text = e.clipboardData && e.clipboardData.getData("text/plain");
+  if (text) {
+    emulator.bus.send("vmware-clipboard-host", new TextEncoder().encode(text));
+    e.preventDefault();
+  }
+});
+emulator.add_listener("vmware-clipboard-guest", (bytes) => {
+  const text = new TextDecoder().decode(bytes);
+  if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+  status.textContent = `Copied ${bytes.length} bytes from Ajanta`;
+});
+
 document.getElementById("keyboard").onclick = () => document.querySelector(".phone_keyboard").focus();
 document.getElementById("restart").onclick = () => emulator.restart();
 document.getElementById("reset").onclick = async () => {

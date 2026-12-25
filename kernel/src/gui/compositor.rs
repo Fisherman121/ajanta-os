@@ -219,6 +219,18 @@ pub fn run() {
             st.was_left = st.mouse.left;
             st.was_right = st.mouse.right;
         }
+        // Text pasted into the web page arrives as typed keys in the focused window.
+        if crate::time::ticks() % 25 == 0 {
+            if let Some(text) = mouse::host_clipboard() {
+                let mut wm = WM.lock();
+                if let Some(id) = wm.top_id() {
+                    for &b in text.iter().filter(|b| b.is_ascii() && (**b >= 32 || **b == b'\n')) {
+                        let key = if b == b'\n' { crate::keyboard::Key::Enter } else { crate::keyboard::Key::Char(b) };
+                        wm.send(id, Event::Key(crate::keyboard::KeyEvent { key, ctrl: false, alt: false }));
+                    }
+                }
+            }
+        }
         let m = crate::drivers::rtc::now().minute;
         if m != minute {
             minute = m;

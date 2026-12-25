@@ -19,6 +19,8 @@ A PS/2 mouse reports **relative** movement. In a browser the host pointer is **a
 
 The PS/2 aux port is still enabled, because that is how the emulator learns the guest wants mouse input at all. Its packets are drained and ignored.
 
+The same backdoor carries the **clipboard**. Commands 6 and 7 read text the host has offered (the web page passes on whatever is pasted into it), four bytes per call; the compositor checks a few times a second and types the text into the focused window. Commands 8 and 9 send text the other way, which the page puts on the system clipboard; the shell's `copy <file>` uses it.
+
 LLVM reserves `EBX` and `ESI` on x86, so the inline assembly swaps the value in and out of those registers around the instruction (`xchg`) instead of naming them as operands. The same trick is used for `rep movsb` in `memcpy` and `rep outsw` in the ATA driver.
 
 ## Why polling for the disk
