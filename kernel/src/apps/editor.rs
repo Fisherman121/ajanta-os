@@ -1,4 +1,5 @@
-//! Text editor. Ctrl+S saves to the AjFS disk, Ctrl+F finds text.
+//! Text editor. Ctrl+S saves to the AjFS disk, Ctrl+F finds text and
+//! Ctrl+Z undoes.
 use crate::fs;
 use crate::gui::canvas::{CH, CW};
 use crate::gui::ui::{self, Button, BAR};
@@ -24,7 +25,14 @@ struct Doc {
     note: String,
     /// The text being searched for while Ctrl+F is active.
     find: Option<String>,
+    /// Earlier states for Ctrl+Z: the text and cursor before each edit.
+    /// A run of typed letters is one step, as in most editors.
+    undo: Vec<(Vec<String>, usize, usize)>,
+    /// Whether the last edit was typing a letter, so the next can join it.
+    typing: bool,
 }
+
+const UNDO_STEPS: usize = 64;
 
 impl Doc {
     fn line(&mut self) -> &mut String {
@@ -35,7 +43,45 @@ impl Doc {
         self.col = self.col.min(self.lines[self.row].len());
     }
 
+    /// Records the state before an edit. `letter` joins runs of typing.
+    fn remember(&mut self, letter: bool) {
+        if !(letter && self.typing) {
+            if self.undo.len() == UNDO_STEPS {
+                self.undo.remove(0);
+            }
+            self.undo.push((self.lines.clone(), self.row, self.col));
+        }
+        self.typing = letter;
+    }
+
+    fn undo(&mut self) {
+        match self.undo.pop() {
+            Some((lines, row, col)) => {
+                self.lines = lines;
+                self.row = row.min(self.lines.len() - 1);
+                self.col = col;
+                self.clamp_col();
+                self.modified = true;
+                self.note = format!("Undone ({} more)", self.undo.len());
+            }
+            None => self.note = "Nothing to undo".into(),
+        }
+        self.typing = false;
+    }
+
     fn key(&mut self, k: crate::keyboard::KeyEvent) {
+        let edits = match k.key {
+            Key::Char(_) => !k.ctrl,
+            Key::Tab | Key::Enter => true,
+            Key::Backspace => self.col > 0 || self.row > 0,
+            Key::Delete => self.col < self.lines[self.row].len() || self.row + 1 < self.lines.len(),
+            _ => false,
+        };
+        if edits {
+            self.remember(matches!(k.key, Key::Char(c) if c != b' '));
+        } else {
+            self.typing = false;
+        }
         match k.key {
             Key::Char(c) if !k.ctrl => {
                 let col = self.col;
@@ -115,7 +161,7 @@ impl Doc {
     }
 
     fn help(&self) -> String {
-        if self.is_basic() { "Ctrl+S saves, Ctrl+F finds, Ctrl+R runs".into() } else { "Ctrl+S saves, Ctrl+F finds".into() }
+        if self.is_basic() { "Ctrl+S saves, Ctrl+F finds, Ctrl+Z undoes, Ctrl+R runs".into() } else { "Ctrl+S saves, Ctrl+F finds, Ctrl+Z undoes".into() }
     }
 
     fn is_basic(&self) -> bool {
@@ -197,6 +243,8 @@ pub fn run(path: Option<String>) {
         row: 0, col: 0, top: 0, left: 0, modified: false, path,
         note: String::new(),
         find: None,
+        undo: Vec::new(),
+        typing: false,
     };
     if d.lines.is_empty() {
         d.lines = vec![String::new()];
@@ -275,6 +323,7 @@ pub fn run(path: Option<String>) {
                 d.note = "Unsaved changes. Close again to discard them.".into();
             }
             Event::Key(k) if k.ctrl && k.key == Key::Char(b's') => d.save(),
+            Event::Key(k) if k.ctrl && k.key == Key::Char(b'z') => d.undo(),
             Event::Key(k) if k.ctrl && k.key == Key::Char(b'f') => {
                 d.find = Some(String::new());
                 d.note = "Find: type text, Enter for next, Esc to stop".into();
@@ -283,6 +332,7 @@ pub fn run(path: Option<String>) {
             Event::Key(k) if k.ctrl && k.key == Key::Char(b'r') && d.is_basic() => d.run(),
             Event::Key(k) => { d.key(k); closing = false; }
             Event::Down { x, y, .. } => {
+                d.typing = false;
                 if save.hit(x, y) {
                     d.save();
                 } else if run.hit(x, y) && d.is_basic() {
