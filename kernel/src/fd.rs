@@ -16,6 +16,23 @@ pub enum File {
     Disk(IrqLock<DiskFile>),
     PipeRead(Reader),
     PipeWrite(Writer),
+    /// A TCP connection: read takes what has arrived, write sends.
+    Socket(Socket),
+}
+
+pub struct Socket(u32);
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        crate::net::tcp::close(self.0);
+    }
+}
+
+/// Resolves `host`, connects to `port` and wraps the connection as a file.
+pub fn connect(host: &str, port: u16) -> Result<Arc<File>, i32> {
+    let ip = crate::net::dns::resolve(host).map_err(|_| -2)?; // ENOENT: no such host
+    let id = crate::net::tcp::connect(ip, port).map_err(|_| -111)?; // ECONNREFUSED
+    Ok(Arc::new(File::Socket(Socket(id))))
 }
 
 /// A disk file is read whole when opened and written back when closed.
@@ -122,6 +139,11 @@ impl File {
                     d.pos += n;
                     return n as i32;
                 }
+                File::Socket(Socket(id)) => {
+                    if let Some(n) = crate::net::tcp::read_some(*id, out) {
+                        return n as i32;
+                    }
+                }
                 File::PipeWrite(_) => return EBADF,
             }
             if crate::task::signal_pending() {
@@ -166,6 +188,11 @@ impl File {
                 d.data[pos..end].copy_from_slice(data);
                 d.pos = end;
                 d.dirty = true;
+            }
+            File::Socket(Socket(id)) => {
+                if crate::net::tcp::send(*id, data).is_err() {
+                    return EPIPE;
+                }
             }
             File::PipeRead(_) => return EBADF,
         }

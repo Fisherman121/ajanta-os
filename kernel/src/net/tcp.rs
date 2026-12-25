@@ -150,6 +150,21 @@ pub fn recv_all(id: u32, ms: u32, limit: usize) -> Result<Vec<u8>, &'static str>
     with(id, |c| core::mem::take(&mut c.rx)).ok_or("closed")
 }
 
+/// Takes what has arrived, up to `out.len()` bytes. `None` means nothing
+/// yet; `Some(0)` means the peer has closed and nothing is left.
+pub fn read_some(id: u32, out: &mut [u8]) -> Option<usize> {
+    with(id, |c| {
+        if c.rx.is_empty() {
+            return if c.peer_fin || c.reset { Some(0) } else { None };
+        }
+        let n = out.len().min(c.rx.len());
+        out[..n].copy_from_slice(&c.rx[..n]);
+        c.rx.drain(..n);
+        Some(n)
+    })
+    .unwrap_or(Some(0))
+}
+
 /// Sends FIN (if the connection is open) and forgets the connection.
 pub fn close(id: u32) {
     if with(id, |c| c.state == State::Established).unwrap_or(false) {
