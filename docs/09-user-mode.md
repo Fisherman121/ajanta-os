@@ -177,7 +177,7 @@ way it shares any open file. The descriptor's `Drop` closes the
 connection, so a program that crashes doesn't leave it open.
 
 The user program `http` is built on it: `http -i example.com` prints the
-headers and body, and `http example.com | wc` counts the page. In the
+headers and body, and in `sh`, `http example.com | wc` counts the page. In the
 browser, v86's network adapter turns the connection into a `fetch`, so
 the same CORS rules as Reader apply, and a site that refuses gives an
 HTTP 502 from the adapter.
