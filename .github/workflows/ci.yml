@@ -19,8 +19,13 @@ jobs:
           node-version: 22
       - name: Build disk image
         run: ./build.sh
-      - name: Boot in v86 and wait for the kernel
+      - name: Boot in v86 and wait for the desktop
         run: node test/boot.mjs build/ajanta.img --timeout 120
+      - name: Use the terminal and check the file reached the disk
+        run: >
+          node test/boot.mjs build/ajanta.img --timeout 180 --until "ACTIONS DONE"
+          --do "click:55,40;;type:echo saved-by-ci > ci.txt\n;;type:cat ci.txt | wc\n;;wait:1000"
+          --disk-has saved-by-ci
       - uses: actions/upload-artifact@v4
         with:
           name: ajanta.img
