@@ -359,3 +359,48 @@ pub fn sigreturn(f: &mut Frame, saved: u32) -> bool {
     uf.regs.eflags = keep | (old.regs.eflags & 0xCD5);
     true
 }
+
+/// Where shared memory regions are mapped: one 1 MiB slot per region,
+/// at the same address in every process that opens it.
+const SHM_BASE: usize = 0x7000_0000;
+const SHM_SLOT: usize = 1 << 20;
+const SHM_REGIONS: usize = 16;
+
+/// Named shared memory regions and their frames. The table keeps one
+/// share of each frame itself, so a region outlives the processes that
+/// use it, like a file in /dev/shm.
+static SHM_TABLE: IrqLock<Vec<(String, Vec<usize>)>> = IrqLock::new(Vec::new());
+
+/// Maps the region called `name` into this process, creating it with
+/// `size` bytes (rounded up to pages, at most 1 MiB) if it does not exist.
+/// Returns its address, the same in every process.
+pub fn shm_open(name: &str, size: usize) -> i32 {
+    if name.is_empty() || name.len() > 32 || size == 0 || size > SHM_SLOT {
+        return -22; // EINVAL
+    }
+    let (slot, frames) = {
+        let mut t = SHM_TABLE.lock();
+        match t.iter().position(|r| r.0 == name) {
+            Some(i) => (i, t[i].1.clone()),
+            None => {
+                if t.len() == SHM_REGIONS {
+                    return -28; // ENOSPC
+                }
+                let mut frames = Vec::new();
+                for _ in 0..size.div_ceil(PAGE) {
+                    let Some(f) = crate::mm::frame::alloc() else {
+                        frames.into_iter().for_each(crate::mm::frame::free);
+                        return -12;
+                    };
+                    unsafe { core::ptr::write_bytes(f as *mut u8, 0, PAGE) };
+                    frames.push(f);
+                }
+                t.push((String::from(name), frames.clone()));
+                (t.len() - 1, frames)
+            }
+        }
+    };
+    let base = SHM_BASE + slot * SHM_SLOT;
+    let ok = crate::task::with_space(|a| frames.iter().enumerate().all(|(i, &f)| a.map_shared(base + i * PAGE, f)));
+    if ok == Some(true) { base as i32 } else { -14 }
+}
