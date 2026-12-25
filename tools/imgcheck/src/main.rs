@@ -8,6 +8,8 @@ extern crate alloc;
 
 // The decoders are included straight from the kernel. They name their
 // siblings through `super`, which here is this crate's root.
+#[path = "../../../kernel/src/image/deflate.rs"]
+mod deflate;
 #[path = "../../../kernel/src/image/inflate.rs"]
 mod inflate;
 #[path = "../../../kernel/src/image/jpeg.rs"]
@@ -71,7 +73,29 @@ fn main() {
             failed += 1;
         }
     }
+    failed += roundtrip();
     if failed > 0 {
         std::process::exit(1);
     }
+}
+
+/// Encodes pictures with the kernel's PNG encoder and decodes them again,
+/// so the compressor is checked against the decompressor; with an
+/// argument, also writes the first one there for an outside decoder.
+fn roundtrip() -> u32 {
+    let (w, h) = (480, 300);
+    let flat: Vec<u32> = (0..w * h).map(|i| if (i % w) / 40 % 2 == (i / w) / 40 % 2 { 0xFBFAF6 } else { 0xC4441D }).collect();
+    let mut seed = 12345u32;
+    let noise: Vec<u32> = (0..w * h).map(|_| { seed = seed.wrapping_mul(1103515245).wrapping_add(12345); seed >> 8 }).collect();
+    let mut failed = 0;
+    for (name, px) in [("drawing", &flat), ("noise", &noise)] {
+        let file = png::encode(w, h, px);
+        if let Some(out) = std::env::args().nth(2).filter(|_| name == "drawing") {
+            std::fs::write(out, &file).unwrap();
+        }
+        let ok = png::decode(&file).map(|img| img.px.iter().zip(px.iter()).all(|(a, b)| a & 0xFFFFFF == *b)).unwrap_or(false);
+        println!("{} encode {name}: {} bytes for {}x{} pixels", if ok { "ok  " } else { "FAIL" }, file.len(), w, h);
+        failed += !ok as u32;
+    }
+    failed
 }
