@@ -184,8 +184,32 @@ pub fn run() {
             mark_dirty();
         }
         while let Some(k) = crate::keyboard::poll() {
-            if st.menu && k.key == crate::keyboard::Key::Escape {
-                st.menu = false;
+            use crate::keyboard::Key;
+            // Ctrl+Esc opens the start menu, as on other desktops, and the
+            // menu works from the keyboard: arrows to choose, Enter to open.
+            if k.ctrl && k.key == Key::Escape {
+                st.menu = !st.menu;
+                st.menu_hover = st.menu.then_some(0);
+                mark_dirty();
+                continue;
+            }
+            if st.menu {
+                let n = desktop::menu_items();
+                let cur = st.menu_hover.unwrap_or(0);
+                match k.key {
+                    Key::Escape => st.menu = false,
+                    Key::Up => st.menu_hover = Some((cur + n - 1) % n),
+                    Key::Down => st.menu_hover = Some((cur + 1) % n),
+                    Key::Enter => {
+                        st.menu = false;
+                        if cur < crate::apps::APPS.len() {
+                            (crate::apps::APPS[cur].launch)();
+                        } else {
+                            crate::arch::reboot();
+                        }
+                    }
+                    _ => {}
+                }
                 mark_dirty();
                 continue;
             }
