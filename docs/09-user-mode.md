@@ -2,7 +2,7 @@
 
 Files: `kernel/src/process.rs`, `kernel/src/syscall.rs`, `kernel/src/mm/paging.rs` (`AddressSpace`), `enter_user` in `arch/isr.asm`, `user/`
 
-The desktop apps are kernel tasks. Programs in `/bin` are different: they are separate ELF files, run in **ring 3**, have **their own page directory**, and can only reach the kernel through `int 0x80`. Type `ls /bin` in the terminal, then `hello`, `motd`, `primes` or `fault`.
+The desktop apps are kernel tasks. Programs in `/bin` are different: they are separate ELF files, run in **ring 3**, have **their own page directory**, and can only reach the kernel through `int 0x80`. Type `ls /bin` in the terminal, then `hello`, `motd`, `primes`, `fault` or `life`.
 
 ## Address spaces
 
@@ -38,6 +38,11 @@ The scheduler loads the next task's directory into `CR3` on every switch (or the
 | 6 | `yield()` | |
 | 7 | `time()` | local Unix time |
 | 8 | `free_memory()` | KiB of free physical memory |
+| 9 | `win_open(w, h, title, len)` | opens a desktop window owned by the program, returns its id |
+| 10 | `win_draw(id, pixels, len)` | copies a whole frame of 32-bit pixels into the window |
+| 11 | `win_event(id, out)` | writes the next input event (kind and three values) or returns 0 |
+
+`life` uses the last three: a Game of Life that computes and draws every pixel in ring 3 and hands the frame to the kernel, which copies it into the window's canvas. The compositor treats it like any other window, and closes it if the program is stopped with Ctrl+C.
 
 **Every pointer is checked**: the whole range must lie in 1-2 GiB. A range there that is not mapped page-faults inside the system call, which ends the program, never the kernel. Interrupts are turned back on at the start of each call so a long call (a file read, a sleep) does not stop the scheduler.
 

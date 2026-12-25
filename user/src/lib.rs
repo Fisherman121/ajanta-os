@@ -53,6 +53,49 @@ pub fn free_memory_kib() -> u32 {
     syscall(8, 0, 0, 0, 0) as u32
 }
 
+/// A window on the Ajanta desktop, drawn from a whole-frame pixel buffer.
+pub struct Window {
+    pub id: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+pub enum Event {
+    Key(u32),
+    Down { x: i32, y: i32, right: bool },
+    Up { x: i32, y: i32 },
+    Drag { x: i32, y: i32 },
+    Wheel(i32),
+    Close,
+}
+
+impl Window {
+    pub fn open(title: &str, w: u32, h: u32) -> Option<Window> {
+        let id = syscall(9, w, h, title.as_ptr() as u32, title.len() as u32);
+        (id > 0).then_some(Window { id: id as u32, w, h })
+    }
+
+    /// `pixels` must hold w * h values of 0xRRGGBB.
+    pub fn draw(&self, pixels: &[u32]) {
+        syscall(10, self.id, pixels.as_ptr() as u32, (pixels.len() * 4) as u32, 0);
+    }
+
+    pub fn event(&self) -> Option<Event> {
+        let mut r = [0u32; 4];
+        if syscall(11, self.id, r.as_mut_ptr() as u32, 0, 0) != 1 {
+            return None;
+        }
+        Some(match r[0] {
+            1 => Event::Key(r[1]),
+            2 => Event::Down { x: r[1] as i32, y: r[2] as i32, right: r[3] != 0 },
+            3 => Event::Up { x: r[1] as i32, y: r[2] as i32 },
+            4 => Event::Drag { x: r[1] as i32, y: r[2] as i32 },
+            6 => Event::Wheel(r[1] as i32),
+            _ => Event::Close,
+        })
+    }
+}
+
 pub struct Out;
 
 impl Write for Out {
