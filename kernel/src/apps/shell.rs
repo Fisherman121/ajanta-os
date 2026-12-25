@@ -55,7 +55,7 @@ fn size_str(n: u32) -> String {
 
 const BUILTINS: &[&str] = &[
     "help", "pwd", "cd", "ls", "cat", "echo", "touch", "mkdir", "rm", "mv", "cp", "hexdump", "head", "wc",
-    "grep", "sort", "edit", "history", "ps", "kill", "spin", "mem", "df", "uptime", "date", "uname", "lspci",
+    "grep", "sort", "edit", "history", "ps", "kill", "renice", "spin", "mem", "df", "uptime", "date", "uname", "lspci",
     "dmesg", "open", "reboot", "crash", "clear", "exit", "ifconfig", "ping", "host", "wget", "read", "copy",
 ];
 
@@ -63,7 +63,7 @@ const HELP: &str = "\
 Files:    ls [-l] [dir]  cd [dir]  pwd  cat <file>  touch <file>  mkdir <dir>
           rm <path>  mv <from> <to>  cp <from> <to>  hexdump <file>  df  copy <file>
 Text:     echo <text>  head [-n N]  wc  grep <word>  sort
-System:   ps  kill <id>  mem  uptime  date  uname  lspci  dmesg  spin  crash
+System:   ps  kill [-INT] <id>  renice <0-3> <id>  mem  uptime  date  uname  lspci  dmesg  spin  crash
 Network:  ifconfig  ping <host>  host <name>  wget [-O file] <url>
 Desktop:  open <app>  edit <file>  read <url>  clear  history  reboot  exit
 Pipes:    ls | grep txt | wc        Redirect:  echo hi > note.txt   >> appends

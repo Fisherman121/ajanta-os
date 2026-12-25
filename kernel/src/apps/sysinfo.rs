@@ -10,19 +10,30 @@ pub fn command(w: &[alloc::string::String], o: &mut String, cwd: &str) -> Result
     let arg = |i: usize| w.get(i).map(|s| s.as_str());
     match w[0].as_str() {
         "ps" => {
-            let _ = writeln!(o, "  ID  STATE     CPU(s)  NAME");
+            let _ = writeln!(o, "  ID  STATE     NICE  CPU(s)  NAME");
             for t in crate::task::list() {
                 let ring = match crate::task::user_pages(t.id) {
                     Some(n) => format!("  (ring 3, {} pages)", n),
                     None => String::new(),
                 };
-                let _ = writeln!(o, "{:4}  {:<8}  {:>6}  {}{}", t.id, format!("{:?}", t.state).to_lowercase(),
-                                 t.cpu_ticks / crate::time::HZ, t.name, ring);
+                let _ = writeln!(o, "{:4}  {:<8}  {:>4}  {:>6}  {}{}", t.id, format!("{:?}", t.state).to_lowercase(),
+                                 t.nice, t.cpu_ticks / crate::time::HZ, t.name, ring);
             }
         }
         "kill" => {
-            let id: u32 = arg(1).and_then(|s| s.parse().ok()).ok_or("usage: kill <id>")?;
-            if !crate::task::kill(id) {
+            // kill -INT asks a program to stop, so its Ctrl+C handler runs.
+            let int = arg(1) == Some("-INT");
+            let id: u32 = arg(if int { 2 } else { 1 }).and_then(|s| s.parse().ok()).ok_or("usage: kill [-INT] <id>")?;
+            let ok = if int { crate::task::interrupt(id) } else { crate::task::kill(id) };
+            if !ok {
+                return Err(format!("no task {}", id));
+            }
+        }
+        "renice" => {
+            let usage = "usage: renice <0-3> <id>  (3 is nicest, 2 is the default)";
+            let nice: u8 = arg(1).and_then(|s| s.parse().ok()).filter(|&n| n <= 3).ok_or(usage)?;
+            let id: u32 = arg(2).and_then(|s| s.parse().ok()).ok_or(usage)?;
+            if !crate::task::set_nice(id, nice) {
                 return Err(format!("no task {}", id));
             }
         }
