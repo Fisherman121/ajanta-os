@@ -218,6 +218,12 @@ pub fn shm_open(name: &str, size: usize) -> Option<&'static mut [u8]> {
     Some(unsafe { core::slice::from_raw_parts_mut(addr as u32 as *mut u8, len) })
 }
 
+/// Opens a TCP connection and returns its file descriptor, or a negative
+/// error: -2 for an unknown host, -111 when it can't connect.
+pub fn connect(host: &str, port: u16) -> i32 {
+    syscall(31, host.as_ptr() as u32, host.len() as u32, port as u32, 0)
+}
+
 /// The names in directory `path`, directories with a trailing /.
 pub fn read_dir(path: &str) -> Option<Vec<String>> {
     let mut buf = alloc::vec![0u8; 4096];
