@@ -55,7 +55,7 @@ fn size_str(n: u32) -> String {
 
 const BUILTINS: &[&str] = &[
     "help", "pwd", "cd", "ls", "cat", "echo", "touch", "mkdir", "rm", "mv", "cp", "hexdump", "head", "wc",
-    "grep", "sort", "edit", "history", "ps", "kill", "renice", "spin", "mem", "df", "uptime", "date", "uname", "lspci",
+    "grep", "sort", "edit", "history", "ps", "kill", "renice", "spin", "mem", "df", "fsck", "uptime", "date", "uname", "lspci",
     "dmesg", "open", "reboot", "crash", "clear", "exit", "ifconfig", "ping", "host", "wget", "read", "copy",
 ];
 
