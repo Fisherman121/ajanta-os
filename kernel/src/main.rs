@@ -10,6 +10,7 @@ mod apps;
 mod arch;
 mod bootinfo;
 mod drivers;
+mod fd;
 mod fs;
 mod gui;
 mod libc;

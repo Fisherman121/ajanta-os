@@ -47,6 +47,11 @@ The scheduler loads the next task's directory into `CR3` on every switch (or the
 | 15 | `fork()` | copies the process; returns 0 in the child and the child's id in the parent |
 | 16 | `exec(path, len, args, len)` | replaces the process with another program |
 | 17 | `wait(pid)` | waits for a process to end and returns its exit code |
+| 18, 19 | `read_fd(fd, buf, len)`, `write_fd(fd, buf, len)` | read or write a descriptor (calls 13 and 1 use descriptors 0 and 1) |
+| 20 | `open(path, len, mode)` | opens a file to read, write (create or empty) or append; returns a descriptor |
+| 21 | `close(fd)` | |
+| 22 | `pipe(out)` | makes a pipe and writes its read and write descriptors |
+| 23 | `dup2(old, new)` | makes `new` refer to the file `old` refers to |
 
 `life` uses the last three: a Game of Life that computes and draws every pixel in ring 3 and hands the frame to the kernel, which copies it into the window's canvas. The compositor treats it like any other window, and closes it if the program is stopped with Ctrl+C.
 
@@ -92,6 +97,14 @@ parent: child 8 exited (7)  free  56352 KiB
 
 `exec` loads a new ELF into a fresh address space and drops the old one; `wait` sleeps until the process is gone and returns the exit code it passed to `exit`, which is kept in a small table because parent and child share one pipe. `sh` is a shell that runs in ring 3 and uses all three the Unix way: fork, exec in the child, wait in the parent. Ctrl+C in the terminal stops the newest process writing to the pipe, so it ends the program the shell started and leaves the shell running.
 
+## File descriptors and pipes
+
+Each process has a table of open files (`kernel/src/fd.rs`), and a new program starts with the console on 0, 1 and 2. A file is the console, a file on disk, or one end of a pipe. `fork` copies the table, so parent and child share the same open files, and `exec` keeps it; that is all a shell needs to connect programs. In `sh`, for each stage of `cat /docs/README.md | wc`, the child calls `dup2` to put the pipe's write end on descriptor 1 (or its read end on 0), closes the originals and calls `exec`.
+
+A pipe is a 64 KiB buffer that counts its open ends. A reader gets 0, the end of input, only when the buffer is empty and no writer is left, so the shell must close its own copies of the pipe ends after forking, or `wc` would wait forever. A writer blocks while the pipe is full, and gets an error if every reader is gone. The ends are closed when the last reference to them is dropped, which also happens when a killed or faulted process is cleaned up.
+
+Disk files are read whole on `open` and written back on `close` or `exit`. File system calls can sleep, and the place where a dead task's resources are dropped runs with the scheduler locked, so writing back there is not allowed; a program that is killed loses what it had not closed.
+
 ## Faults
 
 The `fault` program reads address `0x00100000`, where the kernel lives. That page is present but supervisor-only, so the CPU raises a page fault with error code 5 (present, user mode, read). The handler sees from the saved CS that the fault came from ring 3, writes a message to the program's pipe and ends the task. Its address space is freed when the task is reaped.
@@ -107,4 +120,5 @@ The `fault` program reads address `0x00100000`, where the kernel lives. That pag
 - *Why map heap pages lazily?* Programs often reserve more than they use (a `Vec` that doubles its capacity). Mapping on first touch spends memory only on pages that are used, and the same fault path grows the stack.
 - *Why save the FPU on every switch rather than lazily?* Lazy saving (set `CR0.TS`, save on the first `#NM` fault) is cheaper when few tasks use floating point. Saving always is 108 bytes per switch and much simpler to get right.
 - *Why copy-on-write?* Most children call `exec` straight away, so copying the parent's memory would be wasted. Sharing until a write costs only page tables.
+- *Why does `exec` keep the descriptors?* So the shell can set up a child's input and output with ordinary calls between `fork` and `exec`, and the program never needs to know where its output goes.
 - *How does the child know it is the child?* Its saved EAX was set to 0 before it was resumed; the parent's EAX gets the child's id.
