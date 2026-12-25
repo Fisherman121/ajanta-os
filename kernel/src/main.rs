@@ -9,6 +9,7 @@ mod log;
 mod arch;
 mod bootinfo;
 mod drivers;
+mod fs;
 mod libc;
 mod mm;
 mod serial;
@@ -54,6 +55,10 @@ pub extern "C" fn kmain(info: &'static BootInfo) -> ! {
     let t = drivers::rtc::now();
     kprintln!("[ ok ] clock: {}-{:02}-{:02} {:02}:{:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second);
     drivers::mouse::init();
+    if let Err(e) = fs::mount() {
+        kprintln!("[fail] fs: {}", e);
+    }
+    fs_selftest();
     kprintln!("AJANTA READY");
     loop {
         while let Some(k) = keyboard::poll() {
@@ -77,6 +82,16 @@ fn scheduler_selftest() {
     let (x, y) = (A.load(Relaxed), B.load(Relaxed));
     assert!(x > 0 && y > 0, "preemption failed");
     kprintln!("[ ok ] preemption: two busy tasks both ran ({} and {} loops)", x, y);
+}
+
+fn fs_selftest() {
+    let motd = fs::read_to_string("/etc/motd").unwrap_or_default();
+    let big: alloc::vec::Vec<u8> = (0..40_000u32).map(|i| (i % 251) as u8).collect();
+    fs::write("/tmp-selftest", &big).expect("write");
+    let back = fs::read("/tmp-selftest").expect("read");
+    fs::remove("/tmp-selftest").expect("remove");
+    assert!(back == big, "fs readback mismatch");
+    kprintln!("[ ok ] fs: read /etc/motd ({} bytes), 40 KB write and readback match", motd.len());
 }
 
 fn heap_selftest() {

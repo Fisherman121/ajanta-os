@@ -1,0 +1,4 @@
+Notes
+
+Everything in /home/guest is stored on the AjFS disk.
+Changes you make here stay in this browser after a reload.

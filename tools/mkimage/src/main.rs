@@ -8,6 +8,7 @@
 use std::{env, fs, process};
 
 mod elf;
+mod ajfs;
 
 const SECTOR: usize = 512;
 const KERNEL_LBA: usize = 4;
@@ -36,8 +37,9 @@ fn main() {
         .copy_from_slice(&(sectors as u32).to_le_bytes());
     img[KERNEL_LBA * SECTOR..KERNEL_LBA * SECTOR + kernel.len()].copy_from_slice(&kernel);
 
-    if let Some(_root) = args.get(4) {
-        // File system support is added together with the kernel driver.
+    if let Some(root) = args.get(4) {
+        let n = ajfs::build(&mut img[FS_LBA * SECTOR..], std::path::Path::new(root));
+        println!("file system: {n} files from {root}");
     }
     fs::write(&args[3], &img).expect("write image");
     println!("{}: kernel {} KiB ({sectors} sectors), image {IMAGE_MB} MiB",
