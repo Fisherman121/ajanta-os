@@ -28,6 +28,8 @@ pub struct Window {
     pub y: i32,
     pub canvas: Arc<IrqLock<Canvas>>,
     pub owner: u32,
+    /// Minimised from the taskbar: not drawn and gets no input.
+    pub hidden: bool,
     events: VecDeque<Event>,
 }
 
@@ -46,14 +48,35 @@ pub fn mark_dirty() {
 }
 
 impl Wm {
+    /// The window that has focus: the topmost one that is not minimised.
     pub fn top_id(&self) -> Option<u32> {
-        self.windows.last().map(|w| w.id)
+        self.windows.iter().rev().find(|w| !w.hidden).map(|w| w.id)
     }
 
     pub fn raise(&mut self, id: u32) {
         if let Some(i) = self.windows.iter().position(|w| w.id == id) {
-            let w = self.windows.remove(i);
+            let mut w = self.windows.remove(i);
+            w.hidden = false;
             self.windows.push(w);
+        }
+    }
+
+    pub fn minimise(&mut self, id: u32) {
+        if let Some(w) = self.windows.iter_mut().find(|w| w.id == id) {
+            w.hidden = true;
+        }
+    }
+
+    /// Alt+Tab: sends the focused window to the back, focusing the next one.
+    pub fn cycle(&mut self) {
+        if let Some(id) = self.top_id() {
+            if let Some(i) = self.windows.iter().position(|w| w.id == id) {
+                let w = self.windows.remove(i);
+                self.windows.insert(0, w);
+                if let Some(next) = self.top_id() {
+                    self.raise(next);
+                }
+            }
         }
     }
 
@@ -92,7 +115,7 @@ impl Win {
         let y = ((super::H - super::TASKBAR - h) / 2 - 40 + step * 24).clamp(super::TITLE + 4, (super::H - super::TASKBAR - h).max(super::TITLE + 4));
         wm.windows.push(Window {
             id, title: title.into(), x, y, canvas: canvas.clone(), owner: crate::task::current_id(),
-            events: VecDeque::new(),
+            hidden: false, events: VecDeque::new(),
         });
         mark_dirty();
         Win { id, canvas }

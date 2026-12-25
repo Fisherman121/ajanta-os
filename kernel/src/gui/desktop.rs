@@ -76,7 +76,7 @@ pub fn draw_taskbar(c: &mut Canvas, wm: &Wm, menu_open: bool) {
         let w = wm.windows.iter().find(|w| w.id == id).unwrap();
         let title: alloc::string::String = w.title.chars().take(18).collect();
         let active = Some(id) == top;
-        c.text(x + 10, y + 6, &title, if active { WHITE } else { LIGHT });
+        c.text(x + 10, y + 6, &title, if active { WHITE } else if w.hidden { GRAY } else { LIGHT });
         if active {
             c.fill(x + 6, y + TASKBAR - 4, width - 12, 2, ACCENT);
         }
