@@ -66,7 +66,7 @@ System:   ps  kill <id>  mem  uptime  date  uname  lspci  dmesg  spin
 Network:  ifconfig  ping <host>  host <name>  wget [-O file] <url>
 Desktop:  open <app>  edit <file>  clear  history  reboot  exit
 Pipes:    ls | grep txt | wc        Redirect:  echo hi > note.txt   >> appends
-Programs: ls /bin, then run one by name: hello  primes  motd  fault
+Programs: ls /bin, then run one by name: hello  primes  motd  fault  life
           They run in ring 3 with their own memory. Ctrl+C stops one.
 ";
 
