@@ -52,3 +52,9 @@ pub unsafe extern "C" fn bcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
 /// references this symbol. The kernel aborts on panic, so it is never called.
 #[no_mangle]
 pub extern "C" fn rust_eh_personality() {}
+
+/// Also referenced by the precompiled `alloc`. Unreachable with panic=abort.
+#[no_mangle]
+pub extern "C" fn _Unwind_Resume() -> ! {
+    crate::arch::halt_forever()
+}
