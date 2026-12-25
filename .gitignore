@@ -1,0 +1,7 @@
+target/
+/build/
+*.img
+*.bin
+!web/vendor/**
+node_modules/
+/test/out/
