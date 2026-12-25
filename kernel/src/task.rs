@@ -29,6 +29,9 @@ struct Task {
     slot: Option<usize>,
     wake_at: u32,
     cpu_ticks: u32,
+    /// Yielding mutexes held; a kill waits until this drops to zero.
+    locks: u32,
+    kill_pending: bool,
 }
 
 struct Scheduler {
@@ -58,7 +61,7 @@ extern "C" {
 pub fn init() {
     let mut s = SCHED.lock();
     s.tasks.push(Box::new(Task {
-        id: 0, name: "idle".into(), state: State::Running, esp: 0, slot: None, wake_at: 0, cpu_ticks: 0,
+        id: 0, name: "idle".into(), state: State::Running, esp: 0, slot: None, wake_at: 0, cpu_ticks: 0, locks: 0, kill_pending: false,
     }));
     kprintln!("[ ok ] scheduler: round robin, {} ms slices", SLICE_TICKS * 10);
 }
@@ -98,6 +101,7 @@ pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> u32 {
     s.next_id += 1;
     s.tasks.push(Box::new(Task {
         id, name: name.into(), state: State::Ready, esp, slot: Some(slot), wake_at: 0, cpu_ticks: 0,
+        locks: 0, kill_pending: false,
     }));
     id
 }
@@ -251,8 +255,24 @@ pub fn kill(id: u32) -> bool {
     }
     let mut s = SCHED.lock();
     match s.tasks.iter_mut().find(|t| t.id == id && t.state != State::Dead) {
+        // Killing a task inside a yielding mutex would leave it locked.
+        Some(t) if t.locks > 0 => { t.kill_pending = true; true }
         Some(t) => { t.state = State::Dead; true }
         None => false,
+    }
+}
+
+/// Called by `sync::Mutex` when the current task takes or releases it.
+pub fn lock_held(delta: i32) {
+    let die = {
+        let mut s = SCHED.lock();
+        let cur = s.current;
+        let t = &mut s.tasks[cur];
+        t.locks = (t.locks as i32 + delta).max(0) as u32;
+        t.locks == 0 && t.kill_pending
+    };
+    if die {
+        exit();
     }
 }
 

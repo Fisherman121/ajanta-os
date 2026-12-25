@@ -1,0 +1,15 @@
+# Design notes
+
+How each part of Ajanta works and why it is built that way. Each note ends
+with the questions an interviewer is likely to ask about that part.
+
+1. [Booting](01-boot.md)
+2. [Interrupts, timer and keyboard](02-interrupts.md)
+3. [Memory](03-memory.md)
+4. [Tasks and scheduling](04-tasks.md)
+5. [Drivers](05-drivers.md)
+6. [AjFS, the file system](06-filesystem.md)
+7. [The window system](07-gui.md)
+8. [Running in the browser](08-browser.md)
+
+The same files are on the OS's disk under `/docs`.

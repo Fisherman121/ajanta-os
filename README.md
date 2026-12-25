@@ -1,6 +1,67 @@
 # Ajanta
 
 A small 32-bit operating system for x86, written from scratch in Rust and
-assembly. It boots inside a web page through the v86 emulator.
+assembly. It boots inside a web page through the v86 emulator, so anyone can
+try it from a link, on a computer or a phone.
 
-Work in progress.
+![Terminal running a pipeline](docs/images/term.png)
+
+## What is in it
+
+- **Bootloader** in assembly: a two-stage MBR loader that reads the kernel with BIOS disk calls, saves the memory map and the VGA ROM font, enables A20 and enters protected mode.
+- **Kernel** in Rust (`no_std`, no third-party crates): GDT, IDT and interrupt dispatch, PIC and PIT, a physical frame allocator, paging with a null guard page, a kernel heap, and preemptive round-robin multitasking with the context switch in assembly.
+- **Drivers**: PCI enumeration, Bochs VBE framebuffer, ATA PIO disk, CMOS clock, PS/2 keyboard, mouse through the VMware absolute pointer, serial port.
+- **AjFS**, its own file system with inodes, bitmaps and indirect blocks. Files saved in the browser survive a reload.
+- **A window system**: a compositor task, draggable windows, a taskbar with a clock, a start menu, and six apps: Terminal (a shell with about 30 commands, pipes and redirection), Files, Editor, Monitor, Mines and About.
+
+| | |
+|---|---|
+| ![Desktop](docs/images/desktop.png) | ![Monitor and Mines](docs/images/monitor.png) |
+| ![Editor](docs/images/editor.png) | ![About](docs/images/about.png) |
+
+About 4,500 lines of Rust and 330 lines of assembly. The only code that is not
+part of Ajanta is the emulator that hosts it in the page (v86, vendored in
+`web/vendor/v86` with its license) and Rust's own `core` and `alloc`.
+
+## Design notes
+
+[docs/](docs/README.md) explains every part: how it works, why it is built that
+way, and the questions you would expect about it. The same notes are on the
+OS's disk under `/docs`.
+
+## Build and run
+
+Needs Rust (stable), the `i586-unknown-linux-gnu` target, nasm and Node.js 22.
+
+```sh
+rustup target add i586-unknown-linux-gnu
+./build.sh                         # writes build/ajanta.img and web/ajanta.img.gz
+node test/boot.mjs                 # boots it headless and waits for the desktop
+python3 -m http.server -d web      # then open http://localhost:8000
+```
+
+`test/boot.mjs` can also click, type and take screenshots, for example:
+
+```sh
+node test/boot.mjs --until "ACTIONS DONE" --do "click:55,40;;type:ps\n" --shot out.png
+```
+
+## Layout
+
+```
+boot/boot.asm          bootloader (MBR + stage 2)
+kernel/src/arch/       GDT, IDT, PIC, interrupt stubs and context switch (isr.asm)
+kernel/src/mm/         frames, paging, heap
+kernel/src/task.rs     scheduler
+kernel/src/drivers/    PCI, display, ATA, RTC, mouse
+kernel/src/fs/         AjFS
+kernel/src/gui/        canvas, window manager, compositor, desktop, boot screen
+kernel/src/apps/       shell and the desktop apps
+tools/mkimage/         host tool: flattens the kernel, writes AjFS, builds the disk
+web/                   the page that boots it in v86
+test/boot.mjs          headless boot test used by CI
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE). v86 and the BIOS images keep their own licenses.
